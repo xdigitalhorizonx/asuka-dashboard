@@ -11,9 +11,10 @@ import { Crm } from "./Crm";
 import { Customers, money } from "./Customers";
 import { Invoices } from "./Invoices";
 import { DhTools } from "./DhTools";
+import { TokenDrop } from "./TokenDrop";
 import { Notes } from "./Notes";
 
-type Tab = "overview" | "reminders" | "calendar" | "notes" | "files" | "crm" | "invoices" | "customers" | "tools";
+type Tab = "overview" | "reminders" | "calendar" | "notes" | "files" | "crm" | "invoices" | "customers" | "tools" | "tokendrop";
 type Store = ReturnType<typeof useAsukaStore>;
 
 /** Every section owns a pastel hue: the dock glyph, its active state and the matching overview tile use it. */
@@ -27,6 +28,7 @@ const NAV: { id: Tab; label: string; hue: string }[] = [
   { id: "invoices", label: "Invoices", hue: "var(--color-teal)" },
   { id: "customers", label: "Customers", hue: "var(--color-mint)" },
   { id: "tools", label: "DH Tools", hue: "var(--color-blue)" },
+  { id: "tokendrop", label: "Token Drop", hue: "var(--color-peach)" },
 ];
 
 function subscribeHash(cb: () => void) {
@@ -187,7 +189,7 @@ export default function Dashboard({ lockable = false }: { lockable?: boolean }) 
             <p style={{ color: "var(--color-muted)", margin: 0 }}>Loading Central Dogma…</p>
           ) : (
             <>
-              {tab !== "customers" && tab !== "invoices" && (
+              {tab !== "customers" && tab !== "invoices" && tab !== "tokendrop" && (
                 <div className="page-head">
                   <h1 className="page-title">{title}</h1>
                 </div>
@@ -213,6 +215,8 @@ export default function Dashboard({ lockable = false }: { lockable?: boolean }) 
                 <Customers store={store} />
               ) : tab === "invoices" ? (
                 <Invoices customers={store.customers} leads={store.leads} />
+              ) : tab === "tokendrop" ? (
+                <TokenDrop />
               ) : tab === "tools" ? null : (
                 <Crm store={store} />
               )}

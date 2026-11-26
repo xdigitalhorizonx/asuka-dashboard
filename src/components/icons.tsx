@@ -1,7 +1,7 @@
 import type { CSSProperties, JSX, ReactNode } from "react";
 
 /**
- * Glass icon set — nine original glyphs drawn on a 24×24 grid.
+ * Glass icon set — ten original glyphs drawn on a 24×24 grid.
  *
  * Style rules (shared by every glyph):
  *  - rounded 1.6px outlines in the section ink (`--color-primary`; each dock
@@ -21,7 +21,8 @@ export type IconName =
   | "crm"
   | "customers"
   | "invoices"
-  | "tools";
+  | "tools"
+  | "tokendrop";
 
 export const ICON_NAMES: IconName[] = [
   "overview",
@@ -33,6 +34,7 @@ export const ICON_NAMES: IconName[] = [
   "customers",
   "invoices",
   "tools",
+  "tokendrop",
 ];
 
 const PRIMARY = "var(--color-primary)";
@@ -146,6 +148,14 @@ const GLYPHS: Record<IconName, ReactNode> = {
       <rect x="3" y="8.5" width="18" height="11.5" rx="2.5" fill={PRIMARY} fillOpacity={GLASS} />
       <path d="M3 13h7.5M13.5 13H21" stroke={LIGHT} />
       <rect x="10.5" y="11.5" width="3" height="3" rx="0.8" />
+    </>
+  ),
+
+  // Token drop: a filled falling drop with a small round token inside it.
+  tokendrop: (
+    <>
+      <path d="M12 3.5c-2.8 3.6-5.8 6.7-5.8 10.4a5.8 5.8 0 0 0 11.6 0c0-3.7-3-6.8-5.8-10.4Z" fill={PRIMARY} fillOpacity={GLASS} />
+      <circle cx="12" cy="14" r="2.3" stroke={LIGHT} />
     </>
   ),
 };
