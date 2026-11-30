@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { tint, localToday } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
+import { at } from "@/lib/mount";
 import { PULL_EVENT } from "@/lib/store";
 import type { PaymentsStatus } from "@/lib/invoice/payments";
 import type { InvoiceInput } from "@/lib/invoice/store";
@@ -202,7 +203,7 @@ function statusView(inv: Invoice): { label: string; color: string } {
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
   try {
-    const res = await fetch(url, { cache: "no-store", ...init });
+    const res = await fetch(at(url), { cache: "no-store", ...init });
     const data = (await res.json().catch(() => ({}))) as T & { error?: string };
     return { ok: res.ok, status: res.status, data };
   } catch {
@@ -886,7 +887,7 @@ function RowMenu({
           style={{ position: "absolute", right: 0, ...(up ? { bottom: "calc(100% + 6px)" } : { top: "calc(100% + 6px)" }), zIndex: 20, minWidth: 190, padding: 6, boxShadow: "0 12px 30px -12px rgba(58,42,54,0.35)" }}
           onClick={() => setOpen(false)}
         >
-          <a role="menuitem" style={item} href={`/api/public/invoices/${inv.id}/pdf`}>
+          <a role="menuitem" style={item} href={at(`/api/public/invoices/${inv.id}/pdf`)}>
             Download PDF
           </a>
           {mailto && (
@@ -925,7 +926,7 @@ function RowMenu({
             </a>
           ))}
           {inv.source?.path && (
-            <a role="menuitem" style={item} href={`/api/invoices/${inv.id}/source`} target="_blank" rel="noopener">
+            <a role="menuitem" style={item} href={at(`/api/invoices/${inv.id}/source`)} target="_blank" rel="noopener">
               Source proposal
             </a>
           )}

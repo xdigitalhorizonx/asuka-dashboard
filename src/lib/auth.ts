@@ -73,8 +73,19 @@ export function bearerMatchesCron(req: Request): boolean {
   return t.length > 0 && timingSafeEqual(t, expected);
 }
 
-/** Only allow same-origin relative redirects after login. */
-export function safeNext(raw: string | null | undefined): string {
-  const n = String(raw ?? "/");
-  return n.startsWith("/") && !n.startsWith("//") ? n : "/";
+/**
+ * Only allow same-origin relative redirects after login. The value goes back to the
+ * browser as a relative Location, so it has to be a plain path: browsers read a
+ * backslash as a slash, which would turn "/" + "\" + "host" into another site.
+ */
+export function safeNext(raw: string | null | undefined, fallback = "/"): string {
+  const n = String(raw ?? "");
+  if (!n.startsWith("/") || n.startsWith("//") || n.includes("\\")) return fallback;
+  for (let i = 0; i < n.length; i++) if (n.charCodeAt(i) < 0x20) return fallback;
+  return n;
+}
+
+/** A 303 to a path on whatever host the browser is on (see lib/mount.ts for why it's relative). */
+export function seeOther(path: string): Response {
+  return new Response(null, { status: 303, headers: { Location: path, "Cache-Control": "no-store" } });
 }

@@ -1,34 +1,32 @@
-import { NextResponse } from "next/server";
-import { SESSION_COOKIE, SESSION_MAX_AGE, gateEnabled, mintSession, passwordMatches, safeNext } from "@/lib/auth";
+import { SESSION_COOKIE, SESSION_MAX_AGE, gateEnabled, mintSession, passwordMatches, safeNext, seeOther } from "@/lib/auth";
+import { MOUNT, at } from "@/lib/mount";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** Set-Cookie for the session; an empty value clears it. */
+function sessionCookie(value: string, maxAge: number, secure: boolean): string {
+  return [`${SESSION_COOKIE}=${value}`, "Path=/", `Max-Age=${maxAge}`, "HttpOnly", "SameSite=Lax", ...(secure ? ["Secure"] : [])].join("; ");
+}
+
 export async function POST(req: Request) {
-  const base = new URL(req.url);
-  if (!gateEnabled()) return NextResponse.redirect(new URL("/", base), 303);
+  if (!gateEnabled()) return seeOther(MOUNT);
 
   const form = await req.formData();
   const password = String(form.get("password") ?? "");
-  const next = safeNext(form.get("next")?.toString());
+  // Without a usable `next` the board itself is the destination; "/" would be the
+  // Digital Horizon homepage when the board is opened at digitalhorizon.dev/centraldogma.
+  const next = safeNext(form.get("next")?.toString(), MOUNT);
 
   if (!passwordMatches(password)) {
     await new Promise((r) => setTimeout(r, 600)); // blunt brute-force attempts
-    const back = new URL("/login", base);
-    back.searchParams.set("e", "1");
-    if (next !== "/") back.searchParams.set("next", next);
-    return NextResponse.redirect(back, 303);
+    const back = new URLSearchParams({ e: "1" });
+    if (next !== MOUNT) back.set("next", next);
+    return seeOther(`${at("/login")}?${back}`);
   }
 
-  const res = NextResponse.redirect(new URL(next, base), 303);
-  res.cookies.set({
-    name: SESSION_COOKIE,
-    value: await mintSession(),
-    httpOnly: true,
-    secure: base.protocol === "https:",
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_MAX_AGE,
-  });
+  const res = seeOther(next);
+  const secure = new URL(req.url).protocol === "https:" || req.headers.get("x-forwarded-proto") === "https";
+  res.headers.append("Set-Cookie", sessionCookie(await mintSession(), SESSION_MAX_AGE, secure));
   return res;
 }

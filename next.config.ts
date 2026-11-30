@@ -7,11 +7,21 @@ const privatePublicHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
 ];
 
+/** The board's public home, https://digitalhorizon.dev/centraldogma. Keep in step with MOUNT in src/lib/mount.ts. */
+const MOUNT = "/centraldogma";
+
 const nextConfig: NextConfig = {
+  // The Digital Horizon site forwards /centraldogma/* to this deployment, and only that
+  // path: scripts, styles and fonts have to be requested under it too, or the browser
+  // would ask digitalhorizon.dev/_next/… — the site's own build, not this one. Next
+  // serves the build output at <assetPrefix>/_next/… as well as at /_next/….
+  assetPrefix: MOUNT,
   async headers() {
     return [
       { source: "/i/:path*", headers: [...privatePublicHeaders, { key: "X-Frame-Options", value: "DENY" }] },
       { source: "/api/public/:path*", headers: privatePublicHeaders },
+      // The board links invoice PDFs through the mount; same rules as at the root.
+      { source: `${MOUNT}/api/public/:path*`, headers: privatePublicHeaders },
     ];
   },
 };

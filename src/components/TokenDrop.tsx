@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TdData, TdPost, TdRivals } from "@/lib/tokendrop";
+import { at } from "@/lib/mount";
 import "./tokendrop.css";
 
 const HIT = 1000; // same line as tools/insights.py: reach that means Instagram pushed it to strangers
@@ -54,7 +55,7 @@ function useJson<T>(url: string): { data: T | null; error: string; loading: bool
   const [state, setState] = useState<{ data: T | null; error: string; loading: boolean }>({ data: null, error: "", loading: true });
   const load = useCallback(
     (fresh: boolean) =>
-      fetch(fresh ? `${url}?fresh=1` : url, { cache: "no-store" })
+      fetch(at(fresh ? `${url}?fresh=1` : url), { cache: "no-store" })
         .then(async (r) => {
           const body = await r.json().catch(() => null);
           if (!r.ok || !body) throw new Error(body?.error || `HTTP ${r.status}`);

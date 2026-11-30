@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { tint } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
+import { at } from "@/lib/mount";
 
 /**
  * DH Tools — the proposal, audit and flyer engines from Central Dogma on digitalhorizon.dev,
@@ -288,7 +289,7 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
     };
 
     try {
-      const res = await fetch(`/api/dh-tools/${def.key}`, {
+      const res = await fetch(at(`/api/dh-tools/${def.key}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),

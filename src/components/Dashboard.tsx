@@ -6,6 +6,7 @@ import { uid, useAsukaStore, useCalendarEvents } from "@/lib/store";
 import { apptTime, hasAppointment, localToday, tint } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
 import { dismissUpload, removeFile, uploadFiles, useFiles } from "@/lib/files-client";
+import { at } from "@/lib/mount";
 import { Icon } from "./icons";
 import { Crm } from "./Crm";
 import { Customers, money } from "./Customers";
@@ -144,7 +145,7 @@ export default function Dashboard({ lockable = false }: { lockable?: boolean }) 
         <header className="topbar">
           <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
             {/* eslint-disable-next-line @next/next/no-img-element -- static pixel-art brand mark, no optimisation wanted */}
-            <img src="/icons/icon-64.png" alt="" width={36} height={36} className="pixel brand-mark" aria-hidden="true" />
+            <img src={at("/icons/icon-64.png")} alt="" width={36} height={36} className="pixel brand-mark" aria-hidden="true" />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>Central Dogma</div>
               <div style={{ fontSize: 12, color: "var(--color-muted)", whiteSpace: "nowrap" }}>Asuka Langley · v2.4.1 · live SMS sync</div>
@@ -161,7 +162,7 @@ export default function Dashboard({ lockable = false }: { lockable?: boolean }) 
               <input type="file" accept="application/json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) store.importJson(f); e.target.value = ""; }} />
             </label>
             {lockable && (
-              <form method="post" action="/api/logout" style={{ display: "contents" }}>
+              <form method="post" action={at("/api/logout")} style={{ display: "contents" }}>
                 <button className="btn btn-ghost" title="Lock this board (sign out)">Lock</button>
               </form>
             )}
@@ -384,7 +385,7 @@ function GoogleCard({ store }: { store: Store }) {
           <p style={{ margin: 0, fontSize: 13, color: "var(--color-muted)" }}>
             Sign in as <span style={{ color: "var(--color-text)" }}>{g.account}</span> to back reminders with Google Tasks and put Google Calendar on the board.
           </p>
-          <a href="/api/google/connect" className="btn btn-primary" style={{ padding: 10, textAlign: "center", textDecoration: "none" }} onClick={() => haptic("tap")}>
+          <a href={at("/api/google/connect")} className="btn btn-primary" style={{ padding: 10, textAlign: "center", textDecoration: "none" }} onClick={() => haptic("tap")}>
             Connect Google
           </a>
         </>
@@ -401,7 +402,7 @@ function GoogleCard({ store }: { store: Store }) {
               : `Connected ${g.connectedAt ? new Date(g.connectedAt).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : ""} · token stored encrypted in the vault.`}
           </p>
           {!g.calendar && (
-            <a href="/api/google/connect" className="btn" style={{ textAlign: "center", textDecoration: "none" }}>Reconnect to add Calendar</a>
+            <a href={at("/api/google/connect")} className="btn" style={{ textAlign: "center", textDecoration: "none" }}>Reconnect to add Calendar</a>
           )}
           {g.via === "vault" && (
             <button
@@ -797,7 +798,7 @@ function Attachments() {
         {files.loaded && files.files.length === 0 && !uploading && <p style={{ padding: 16, margin: 0, color: "var(--color-muted)" }}>No files yet.</p>}
         {files.files.map((f) => {
           const k = fileKind(f.name, "");
-          const href = `/api/files/${encodeURIComponent(f.id)}`;
+          const href = at(`/api/files/${encodeURIComponent(f.id)}`);
           return (
             <div key={f.id} className="rows" style={{ ...cols, padding: "10px 14px", borderTop: "1px solid var(--color-border)", fontSize: 15 }}>
               <div style={{ width: 28, height: 28, borderRadius: 8, background: tint(k.color, 14), display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 600, color: k.color }}>{k.label.slice(0, 1)}</div>

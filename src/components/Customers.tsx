@@ -5,6 +5,7 @@ import { PAYMENT_METHODS, customerTotal, type Customer, type PaymentMethod, type
 import { uid, useAsukaStore } from "@/lib/store";
 import { ago, localToday, tint } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
+import { at } from "@/lib/mount";
 
 type Store = ReturnType<typeof useAsukaStore>;
 
@@ -91,7 +92,7 @@ export function Customers({ store }: { store: Store }) {
     setSyncing(true);
     setSyncMsg(null);
     try {
-      const res = await fetch("/api/stripe/sync", { method: "POST" });
+      const res = await fetch(at("/api/stripe/sync"), { method: "POST" });
       const j = (await res.json()) as {
         error?: string;
         state?: Parameters<Store["adoptServerState"]>[0];

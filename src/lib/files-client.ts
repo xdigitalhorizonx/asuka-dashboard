@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { upload } from "@vercel/blob/client";
+import { at } from "./mount";
 import { filePathname, MULTIPART_OVER_BYTES, newFileId, safeFileName, type FileEntry } from "./files-shared";
 
 /**
@@ -51,7 +52,7 @@ function subscribe(cb: () => void) {
 export async function refreshFiles(): Promise<void> {
   set({ loading: true });
   try {
-    const res = await fetch("/api/files", { cache: "no-store" });
+    const res = await fetch(at("/api/files"), { cache: "no-store" });
     const j = (await res.json().catch(() => ({}))) as { files?: FileEntry[]; mode?: FilesMode; maxBytes?: number; error?: string };
     loadedAt = Date.now();
     set({
@@ -85,7 +86,7 @@ async function uploadOne(file: File, key: string): Promise<void> {
   if (snap.mode === "vercel") {
     await upload(filePathname(id, file.name), file, {
       access: "public",
-      handleUploadUrl: "/api/files/upload",
+      handleUploadUrl: at("/api/files/upload"),
       multipart: file.size > MULTIPART_OVER_BYTES,
       ...(file.type ? { contentType: file.type } : {}),
       onUploadProgress: ({ percentage }) => patchUpload(key, { progress: Math.min(99, Math.round(percentage)) }),
@@ -93,7 +94,7 @@ async function uploadOne(file: File, key: string): Promise<void> {
     return;
   }
   // Local dev: the bytes go through the app's own route.
-  const res = await fetch("/api/files", {
+  const res = await fetch(at("/api/files"), {
     method: "POST",
     headers: { "x-file-id": id, "x-file-name": encodeURIComponent(file.name), "content-type": file.type || "application/octet-stream" },
     body: file,
@@ -144,7 +145,7 @@ export function dismissUpload(key: string) {
 /** Delete on the server first; the row only disappears once storage confirms. */
 export async function removeFile(id: string): Promise<string | null> {
   try {
-    const res = await fetch(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const res = await fetch(at(`/api/files/${encodeURIComponent(id)}`), { method: "DELETE" });
     if (!res.ok && res.status !== 404) {
       const j = (await res.json().catch(() => ({}))) as { error?: string };
       return j.error || `HTTP ${res.status}`;

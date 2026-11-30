@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { consentUrl, googleAccount, googleConfigured } from "@/lib/google";
-import { OAUTH_STATE_COOKIE, redirectUriFor } from "../oauth";
+import { OAUTH_STATE_COOKIE, mintOauthState, redirectUriFor, requestOrigin } from "../oauth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
       { status: 503 }
     );
   }
-  const state = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
+  const state = mintOauthState(requestOrigin(req));
   const res = NextResponse.redirect(consentUrl(redirectUriFor(req), state), 302);
   res.cookies.set({
     name: OAUTH_STATE_COOKIE,

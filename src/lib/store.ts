@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { rescueLocalAttachments, uploadDataUrls, type LegacyAttachment } from "./files-client";
+import { at } from "./mount";
 import {
   normalizeCustomers,
   normalizeLeads,
@@ -133,7 +134,7 @@ function saveLocal(state: AppState) {
 
 async function fetchServer(): Promise<Remote | null> {
   try {
-    const res = await fetch("/api/state", { cache: "no-store" });
+    const res = await fetch(at("/api/state"), { cache: "no-store" });
     if (!res.ok) return null;
     const p = (await res.json()) as ServerPayload;
     return { state: normalize(p), info: infoOf(p), ...(p.google ? { google: p.google } : {}) };
@@ -145,7 +146,7 @@ async function fetchServer(): Promise<Remote | null> {
 /** Returns null on success, otherwise a short reason. */
 async function persistServer(state: AppState): Promise<string | null> {
   try {
-    const res = await fetch("/api/state", {
+    const res = await fetch(at("/api/state"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ state }),
@@ -282,7 +283,7 @@ export function useAsukaStore() {
     async (url: string, body?: ReminderAction) => {
       setRemindersBusy(true);
       try {
-        const res = await fetch(url, {
+        const res = await fetch(at(url), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           ...(body ? { body: JSON.stringify(body) } : {}),
@@ -451,7 +452,7 @@ export function useCalendarEvents(from: string, to: string, enabled: boolean): C
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await fetch(`/api/calendar?from=${from}&to=${to}`, { cache: "no-store" });
+        const res = await fetch(at(`/api/calendar?from=${from}&to=${to}`), { cache: "no-store" });
         const p = (await res.json().catch(() => ({}))) as Partial<CalendarInfo> & { error?: string };
         if (cancelled) return;
         if (!res.ok) {

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { at } from "@/lib/mount";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -23,13 +24,18 @@ export const metadata: Metadata = {
     capable: true,
     statusBarStyle: "default",
   },
+  // Under the mount, like everything else the board's pages load (lib/mount.ts).
+  manifest: at("/manifest.webmanifest"),
   icons: {
     icon: [
-      { url: "/icons/icon-32.png", sizes: "32x32", type: "image/png" },
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: at("/icons/icon-32.png"), sizes: "32x32", type: "image/png" },
+      { url: at("/icons/icon-192.png"), sizes: "192x192", type: "image/png" },
     ],
-    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    apple: [{ url: at("/apple-touch-icon.png"), sizes: "180x180", type: "image/png" }],
   },
+  // A private board: it now sits on the Digital Horizon site's own domain, so keep it out
+  // of search results there (the invoice pages under /i set their own robots).
+  robots: { index: false, follow: false, nocache: true },
 };
 
 export const viewport: Viewport = {
