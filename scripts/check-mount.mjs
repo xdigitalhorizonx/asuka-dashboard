@@ -4,12 +4,15 @@
  *  - under /centraldogma (how https://digitalhorizon.dev/centraldogma reaches it), and
  *  - at the root paths machines and clients use on the project's own host.
  *
- *   node scripts/check-mount.mjs <origin> [--mount-only]
+ *   node scripts/check-mount.mjs <origin> [--mount-only] [--moved-to=<public origin>]
  *
  *   <origin>       e.g. https://asuka-dashboard-jet.vercel.app, https://digitalhorizon.dev,
  *                  http://localhost:3000
  *   --mount-only   the origin forwards only /centraldogma/… (the Digital Horizon site): skip the
  *                  root-path checks
+ *   --moved-to=…   the origin is the project's own host and BOARD_PUBLIC_ORIGIN is set there
+ *                  (e.g. --moved-to=https://digitalhorizon.dev): the board and its login must
+ *                  redirect to that address, while everything else keeps answering here
  *   BOARD_PASSWORD when set, also signs in and checks the board and its API behind the login
  *   BYPASS         optional "x-vercel-protection-bypass" value for a protected preview
  *   COOKIE         optional cookie sent with every request (e.g. a preview's "_vercel_jwt=…")
@@ -19,8 +22,11 @@
 const args = process.argv.slice(2);
 const origin = (args.find((a) => !a.startsWith("--")) || "").replace(/\/+$/, "");
 const mountOnly = args.includes("--mount-only");
+const movedTo = (args.find((a) => a.startsWith("--moved-to="))?.slice("--moved-to=".length) || "").replace(/\/+$/, "");
+/** Where the board's page is asked for: with the redirect on, only the flagged URL is served on this host. */
+const BOARD_PAGE = movedTo ? "/centraldogma?moved=1" : "/centraldogma";
 if (!origin) {
-  console.error("usage: node scripts/check-mount.mjs <origin> [--mount-only]");
+  console.error("usage: node scripts/check-mount.mjs <origin> [--mount-only] [--moved-to=<public origin>]");
   process.exit(2);
 }
 const MOUNT = "/centraldogma";
@@ -40,9 +46,20 @@ const get = (path, init = {}) => {
   return fetch(origin + path, { redirect: "manual", ...init, headers });
 };
 
+// ── the old address hands people to the public one ──────────────────────────
+if (movedTo) {
+  for (const path of [MOUNT, `${MOUNT}/login`, ...(mountOnly ? [] : ["/", "/login"])]) {
+    const res = await get(path);
+    const loc = res.headers.get("location") || "";
+    check(`moved: ${path} redirects to the public address`, res.status === 307 && loc.startsWith(`${movedTo}${MOUNT}?`) && loc.includes("moved=1"), `HTTP ${res.status} ${loc}`);
+  }
+  const carried = await get("/?google=connected");
+  if (!mountOnly) check("moved: the redirect keeps the query", (carried.headers.get("location") || "").includes("google=connected"), carried.headers.get("location") || "");
+}
+
 // ── signed out, under the mount ──────────────────────────────────────────────
 {
-  const res = await get(MOUNT);
+  const res = await get(BOARD_PAGE);
   const html = await res.text();
   const gated = html.includes('type="password"');
   check("mount: signed out, the login shows in place", res.status === 200 && gated, `HTTP ${res.status}`);
@@ -92,8 +109,10 @@ const get = (path, init = {}) => {
 
 // ── signed out, at the root of the project's own host ───────────────────────
 if (!mountOnly) {
-  const page = await get("/");
-  check("root: signed out, / redirects to /login", page.status === 307 && (page.headers.get("location") || "").endsWith("/login"), `HTTP ${page.status} ${page.headers.get("location") || ""}`);
+  if (!movedTo) {
+    const page = await get("/");
+    check("root: signed out, / redirects to /login", page.status === 307 && (page.headers.get("location") || "").endsWith("/login"), `HTTP ${page.status} ${page.headers.get("location") || ""}`);
+  }
   check("root: API refuses without a session", (await get("/api/state")).status === 401);
   const sync = await get("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"action":"ping"}' });
   check("root: /api/sync is reachable and wants its bearer", sync.status === 401, `HTTP ${sync.status}`);
@@ -127,7 +146,7 @@ if (password) {
   check("signed in: the password is accepted", login.status === 303 && login.headers.get("location") === MOUNT && cookie.startsWith("asuka_session="), `HTTP ${login.status} ${login.headers.get("location") || ""}`);
   const auth = { headers: { Cookie: cookie } };
 
-  const board = await get(MOUNT, auth);
+  const board = await get(BOARD_PAGE, auth);
   const html = await board.text();
   check("signed in: the board loads at the mount", board.status === 200 && !html.includes('type="password"') && html.includes("Central Dogma"), `HTTP ${board.status}`);
 

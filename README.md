@@ -74,9 +74,17 @@ forwarded, so the board must never ask the browser for a URL outside that prefix
 **Root paths on this project's own host did not move** and must keep working: `/api/sync` (the
 Asuka bot), `/api/stripe/webhook`, `/api/dialpad/inbound`, `/api/stripe/sync` (Vercel Cron),
 `/api/google/callback` (the redirect URI registered with Google), and the client invoices at
-`/i/<id>` with `/api/public/invoices/…`. The board itself also still opens at
-`https://asuka-dashboard-jet.vercel.app/` (and `/centraldogma` there), with its own login cookie —
-a session on one host is not a session on the other.
+`/i/<id>` with `/api/public/invoices/…`.
+
+**The board itself is only used at the public address.** With `BOARD_PUBLIC_ORIGIN` set
+(`https://digitalhorizon.dev` in Production), the board and its login opened on any other host —
+`https://asuka-dashboard-jet.vercel.app/`, `/login`, `/centraldogma` there — answer with a 307 to
+`https://digitalhorizon.dev/centraldogma` (`proxy.ts`). Only those pages move; everything in the
+paragraph above keeps answering on this host. The redirect adds `?moved=1`, and a request that
+carries it is never redirected again, so the board can't loop if the site in front ever stopped
+passing the visitor's host along (it arrives as `x-forwarded-host`); the board drops the flag from
+the address bar. Leave the variable unset for Preview and local runs, where the board is used on its
+own host. Sessions are per host: a login on one is not a login on the other.
 
 - **Invoice links:** set `INVOICE_PUBLIC_ORIGIN=https://asuka-dashboard-jet.vercel.app` (or the
   branded pay domain). Without it share links use the host the board is opened on, and
@@ -85,10 +93,13 @@ a session on one host is not a session on the other.
   signed, so the callback on this host accepts a flow started on digitalhorizon.dev (whose state
   cookie it can't see) and sends the browser back there.
 - Check a deployment with `node scripts/check-mount.mjs <origin>` (add `BOARD_PASSWORD=…` to also
-  check signed-in behaviour).
+  check signed-in behaviour): `https://digitalhorizon.dev --mount-only` for the public address,
+  `https://asuka-dashboard-jet.vercel.app --moved-to=https://digitalhorizon.dev` for this host.
 
 ## Env vars (Vercel)
 
+- `BOARD_PUBLIC_ORIGIN` — the board's one address for people, `https://digitalhorizon.dev`
+  (Production only). The board opened on any other host redirects there; see above.
 - `BLOB_READ_WRITE_TOKEN` — Vercel Blob read/write token (the vault)
 - `ASUKA_SYNC_TOKEN` — shared secret for Asuka → dashboard sync (also accepted as a bearer on `/api/state`)
 - `ASUKA_DASHBOARD_PASSWORD` — enables the login gate; leave unset to run the board open

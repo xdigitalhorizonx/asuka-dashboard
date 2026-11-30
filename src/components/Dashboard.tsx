@@ -6,7 +6,7 @@ import { uid, useAsukaStore, useCalendarEvents } from "@/lib/store";
 import { apptTime, hasAppointment, localToday, tint } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
 import { dismissUpload, removeFile, uploadFiles, useFiles } from "@/lib/files-client";
-import { at } from "@/lib/mount";
+import { MOVED_PARAM, at } from "@/lib/mount";
 import { Icon } from "./icons";
 import { Crm } from "./Crm";
 import { Customers, money } from "./Customers";
@@ -116,7 +116,9 @@ export default function Dashboard({ lockable = false }: { lockable?: boolean }) 
   // Outcome of a Google connect round-trip, carried in the query string by /api/google/callback.
   const [googleNotice, setGoogleNotice] = useState<string | null>(readGoogleNotice);
   useEffect(() => {
-    if (readGoogleNotice()) window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+    // Also drops the flag left by the redirect from the board's old address (see proxy.ts).
+    const query = new URLSearchParams(window.location.search);
+    if (query.has("google") || query.has(MOVED_PARAM)) window.history.replaceState(null, "", window.location.pathname + window.location.hash);
   }, []);
 
   const today = localToday();

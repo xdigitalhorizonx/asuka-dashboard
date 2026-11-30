@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, bearerMatchesCron, bearerMatchesSync, gateEnabled, verifySession } from "@/lib/auth";
-import { unmount } from "@/lib/mount";
+import { MOUNT, MOVED_PARAM, unmount } from "@/lib/mount";
 
 /** Paths that stay reachable without a session: the login flow, the Asuka bot's
  *  bearer-protected sync API, the Stripe webhook (authenticated by its signature),
@@ -39,6 +39,22 @@ function payHost(): string {
   }
 }
 
+/** Request header this function sets on its own rewrites (see rewriteTo). */
+const HANDLED = "x-board-handled";
+
+/**
+ * The board's public address, BOARD_PUBLIC_ORIGIN (e.g. https://digitalhorizon.dev), or null
+ * when it isn't set — previews and local runs, where the board is used on its own host.
+ */
+function publicHome(): URL | null {
+  try {
+    const u = new URL(process.env.BOARD_PUBLIC_ORIGIN || "");
+    return u.protocol === "https:" || u.protocol === "http:" ? u : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function proxy(req: NextRequest) {
   // The board's public home is digitalhorizon.dev/centraldogma (see lib/mount.ts): a path
   // under the mount stands for the same path at the root, and every rule below is applied
@@ -50,12 +66,24 @@ export async function proxy(req: NextRequest) {
   // Next serves its own build output under the asset prefix; nothing to gate or map there.
   if (mounted && pathname.startsWith("/_next/")) return NextResponse.next();
 
+  /**
+   * Rewrite to one of this app's own routes, marking the request as already handled. Where a
+   * rewrite is carried out as a fresh request to this server (`next dev` and `next start` do
+   * that when the hostnames differ, e.g. 127.0.0.1 vs localhost), this function runs a second
+   * time on the rewritten path; the mark keeps the old-address redirect below from firing on it.
+   */
+  const rewriteTo = (url: URL) => {
+    const headers = new Headers(req.headers);
+    headers.set(HANDLED, "1");
+    return NextResponse.rewrite(url, { request: { headers } });
+  };
+
   /** Hand the request to its route: untouched at the root, mapped onto the root path under the mount. */
   const pass = () => {
     if (!mounted) return NextResponse.next();
     const url = req.nextUrl.clone();
     url.pathname = pathname;
-    return NextResponse.rewrite(url);
+    return rewriteTo(url);
   };
 
   // Clients only ever see invoice pages on the branded link domain; everything else there
@@ -64,6 +92,25 @@ export async function proxy(req: NextRequest) {
   if (pay && (req.headers.get("host") || req.nextUrl.host).toLowerCase() === pay) {
     if (PAY_HOST_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"))) return pass();
     return NextResponse.redirect("https://digitalhorizon.dev/", 307);
+  }
+
+  // One address for people: with BOARD_PUBLIC_ORIGIN set (https://digitalhorizon.dev), the
+  // board and its login opened on any other host — this project's own vercel.app address —
+  // go to the public address instead. Only those two pages move. The API, the webhooks,
+  // Google's callback, client invoices (/i/…) and build assets keep answering here, because
+  // machines and clients' saved links call this host directly.
+  //
+  // Not a security boundary: whichever host answers, the login gate below still applies.
+  const home = publicHome();
+  const isBoardPage = pathname === "/" || pathname === "/login";
+  if (home && isBoardPage && (req.method === "GET" || req.method === "HEAD") && !req.headers.has(HANDLED)) {
+    const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || req.nextUrl.host).toLowerCase();
+    if (host !== home.host && !req.nextUrl.searchParams.has(MOVED_PARAM)) {
+      const to = new URL(MOUNT, home);
+      if (pathname === "/") to.search = req.nextUrl.search; // e.g. ?google=connected from the OAuth callback
+      to.searchParams.set(MOVED_PARAM, "1");
+      return NextResponse.redirect(to, 307);
+    }
   }
 
   if (!gateEnabled()) return pass();
@@ -85,7 +132,7 @@ export async function proxy(req: NextRequest) {
     // browser is on; the form posts back with `next`, and /api/login answers with a relative
     // Location, so the browser stays where it is.
     url.search = `?next=${encodeURIComponent(req.nextUrl.pathname + req.nextUrl.search)}`;
-    const res = NextResponse.rewrite(url);
+    const res = rewriteTo(url);
     res.headers.set("Cache-Control", "private, no-store");
     return res;
   }

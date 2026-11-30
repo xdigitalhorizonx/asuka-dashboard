@@ -16,6 +16,14 @@
  */
 export const MOUNT = "/centraldogma";
 
+/**
+ * Query flag on the redirect that sends a visitor from this deployment's own host to the
+ * board's public address (BOARD_PUBLIC_ORIGIN, see proxy.ts). A request that carries it is
+ * never redirected again, so the board can't end up in a redirect loop if the site in front
+ * ever stops passing the visitor's host along. The board drops it from the address bar.
+ */
+export const MOVED_PARAM = "moved";
+
 /** The address the browser should use for one of the board's own root paths. */
 export function at(path: string): string {
   return path === "/" ? MOUNT : `${MOUNT}${path}`;
