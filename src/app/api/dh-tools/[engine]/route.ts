@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// The audit engine alone may run 180 s on digitalhorizon.dev; this relay has to outlive it.
+// The audit engine may run 180 s on digitalhorizon.dev and the NAP tool up to 300 s; this relay has to outlive them.
 export const maxDuration = 300;
 
-const ENGINES = new Set(["proposal", "audit", "flyer"]);
+const ENGINES = new Set(["proposal", "audit", "flyer", "nap"]);
 const MAX_BODY = 64 * 1024;
 
 function fail(status: number, error: string) {
@@ -13,13 +13,14 @@ function fail(status: number, error: string) {
 }
 
 /**
- * POST /api/dh-tools/<proposal|audit|flyer> — session-gated by proxy.ts.
+ * POST /api/dh-tools/<proposal|audit|flyer|nap> — session-gated by proxy.ts.
  *
- * Relays the request to the matching document engine on digitalhorizon.dev
+ * Relays the request to the matching engine on digitalhorizon.dev
  * (/api/centraldogma/<engine>) with the shared DH_TOOLS_TOKEN, and streams its
  * server-sent events straight back. The engines themselves — prompts, PDF
- * templates, archive and email — live only in the digital-horizon repo, so
- * this tab and the Central Dogma console always run the same code.
+ * templates, archive and email, and for the NAP tool the client checklist
+ * pages it publishes — live only in the digital-horizon repo, so this tab and
+ * the Central Dogma console always run the same code.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ engine: string }> }) {
   const { engine } = await params;

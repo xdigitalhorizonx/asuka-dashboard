@@ -5,30 +5,79 @@ import { tint } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
 
 /**
- * DH Tools — the proposal, audit and flyer engines from Central Dogma on digitalhorizon.dev.
+ * DH Tools — the proposal, audit and flyer engines from Central Dogma on digitalhorizon.dev,
+ * and the NAP tool.
  *
  * Each run goes through /api/dh-tools/<engine>, which relays to the real engine there, so the
  * output (streamed JSON draft → branded PDF in the DH archive → optional email) is identical to
- * the console's. As on the console, all three engines stay mounted: switching the dropdown — or
+ * the console's. As on the console, every engine stays mounted: switching the dropdown — or
  * another dock section, see Dashboard — only hides a pane, so a run keeps streaming meanwhile.
+ *
+ * The NAP tool takes a company name and its Google Business Profile link or industry instead of
+ * a recipient and a prompt. It audits the business, builds a listings checklist for its industry
+ * and area, and publishes it as that client's own encrypted logins page at
+ * digitalhorizon.dev/<company>.
  */
 
-type EngineKey = "proposal" | "audit" | "flyer";
-type Phase = "idle" | "fetching" | "analyzing" | "drafting" | "parsing" | "rendering" | "uploading" | "emailing" | "done" | "error";
+type EngineKey = "proposal" | "audit" | "flyer" | "nap";
+type Phase =
+  | "idle"
+  | "fetching"
+  | "analyzing"
+  | "researching"
+  | "drafting"
+  | "parsing"
+  | "checking"
+  | "rendering"
+  | "uploading"
+  | "publishing"
+  | "emailing"
+  | "done"
+  | "error";
 type Email = { sent: boolean; reason?: string; to?: string };
-type Result = { headline: string; pdfUrl: string; email: Email };
+/** What a finished run shows: a headline, how it went, the thing it made, and any notes. */
+type Result = { headline: string; ok: boolean; status: string; url: string; urlLabel: string; notes: string[] };
+type NapResult = {
+  clientName?: string;
+  industry?: string;
+  location?: string;
+  summary?: string;
+  leftOut?: string;
+  siteCount?: number;
+  dropped?: string[];
+  replaced?: boolean;
+  webSearch?: boolean;
+};
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const URL_RE = /^(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}/i;
+
+/**
+ * The page address a company name turns into: letters and digits only, so "Acme Plumbing & Heating"
+ * is digitalhorizon.dev/acmeplumbingandheating. Mirrors slugFor() in the digital-horizon repo
+ * (app/napchecklist/slug.ts), which has the final say; this copy only previews it.
+ */
+function napSlug(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 60);
+}
 
 const PHASE_LABEL: Record<Phase, string> = {
   idle: "Ready",
   fetching: "Fetching site",
   analyzing: "Analyzing signals",
+  researching: "Researching",
   drafting: "Drafting",
   parsing: "Parsing",
+  checking: "Checking links",
   rendering: "Rendering PDF",
   uploading: "Archiving",
+  publishing: "Publishing",
   emailing: "Emailing",
   done: "Complete",
   error: "Error",
@@ -41,6 +90,8 @@ interface EngineDef {
   hint: string;
   /** Run in the background — what the dropdown says while this engine is busy and hidden. */
   busyLabel: string;
+  /** Where this engine's output ends up, shown beside the dropdown. */
+  lands: string;
 }
 
 const ENGINES: EngineDef[] = [
@@ -50,6 +101,7 @@ const ENGINES: EngineDef[] = [
     steps: ["drafting", "parsing", "rendering", "uploading", "emailing"],
     hint: "Describe the client and the engagement. Example: “Generate a proposal for Tahoe Luxury, a luxury rental company in Lake Tahoe. Standard web + SEO bundle.”",
     busyLabel: "Proposal — running",
+    lands: "PDFs land in the Central Dogma archive",
   },
   {
     key: "audit",
@@ -57,6 +109,7 @@ const ENGINES: EngineDef[] = [
     steps: ["fetching", "analyzing", "parsing", "rendering", "uploading", "emailing"],
     hint: "Paste a URL. The site gets fetched, scored and emailed to the recipient as a 5-page branded PDF.",
     busyLabel: "Audit — running",
+    lands: "PDFs land in the Central Dogma archive",
   },
   {
     key: "flyer",
@@ -64,6 +117,15 @@ const ENGINES: EngineDef[] = [
     steps: ["drafting", "parsing", "rendering", "uploading", "emailing"],
     hint: "Describe the audience or offer. Example: “One-sheet flyer for Carson City home-service businesses. Lead with our 7-day launch timeline.”",
     busyLabel: "Flyer — running",
+    lands: "PDFs land in the Central Dogma archive",
+  },
+  {
+    key: "nap",
+    label: "NAP Tool",
+    steps: ["researching", "drafting", "checking", "publishing"],
+    hint: "Enter the company name, then paste its Google Business Profile link or type its industry. The business gets audited, a listings checklist is built for its industry and area, and it is published as the client's own encrypted logins page at digitalhorizon.dev/company-name.",
+    busyLabel: "NAP Tool — running",
+    lands: "the checklist is published at digitalhorizon.dev/company-name",
   },
 ];
 
@@ -71,7 +133,7 @@ const isWorking = (p: Phase) => p !== "idle" && p !== "done" && p !== "error";
 
 export function DhTools() {
   const [engine, setEngine] = useState<EngineKey>("proposal");
-  const [busy, setBusy] = useState<Record<EngineKey, boolean>>({ proposal: false, audit: false, flyer: false });
+  const [busy, setBusy] = useState<Record<EngineKey, boolean>>({ proposal: false, audit: false, flyer: false, nap: false });
   const onBusy = useCallback((k: EngineKey, b: boolean) => setBusy((cur) => (cur[k] === b ? cur : { ...cur, [k]: b })), []);
 
   return (
@@ -88,7 +150,7 @@ export function DhTools() {
           </select>
         </label>
         <span style={{ fontSize: 12, color: "var(--color-muted)" }}>
-          Runs on digitalhorizon.dev · PDFs land in the Central Dogma archive
+          Runs on digitalhorizon.dev · {ENGINES.find((e) => e.key === engine)?.lands}
         </span>
       </div>
 
@@ -103,6 +165,7 @@ export function DhTools() {
 
 function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, busy: boolean) => void }) {
   const [prompt, setPrompt] = useState("");
+  const [company, setCompany] = useState("");
   const [url, setUrl] = useState("");
   const [recipient, setRecipient] = useState("");
   const [instructions, setInstructions] = useState("");
@@ -113,21 +176,45 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
   const [error, setError] = useState<string | null>(null);
   const outRef = useRef<HTMLDivElement>(null);
   const audit = def.key === "audit";
+  const nap = def.key === "nap";
   const working = isWorking(phase);
 
   useEffect(() => onBusy(def.key, working), [def.key, working, onBusy]);
   useEffect(() => {
-    if (outRef.current) outRef.current.scrollTop = outRef.current.scrollHeight;
+    // Follow the draft as it streams; when it clears for the result card, start that at its top.
+    if (outRef.current) outRef.current.scrollTop = draft ? outRef.current.scrollHeight : 0;
   }, [draft]);
 
   // Same rules as the console: audits need a URL and a recipient; proposals and flyers need a
-  // prompt, and an empty recipient falls back to the engine's default inbox.
+  // prompt, and an empty recipient falls back to the engine's default inbox. The NAP tool needs
+  // a company name (it becomes the page address) and the profile link or industry.
   const r = recipient.trim();
-  const recipientValid = audit ? EMAIL_RE.test(r) : r === "" || EMAIL_RE.test(r);
+  const recipientValid = nap || (audit ? EMAIL_RE.test(r) : r === "" || EMAIL_RE.test(r));
   const urlValid = URL_RE.test(url.trim());
-  const canSubmit = !working && recipientValid && (audit ? urlValid : prompt.trim().length > 0);
-  const problem = audit && url.trim() && !urlValid ? "That URL doesn't look right." : r && !EMAIL_RE.test(r) ? "That email doesn't look right." : null;
-  const hint = audit && !r ? "Audits need a recipient" : "Ctrl / ⌘ + Enter runs it";
+  const name = company.replace(/\s+/g, " ").trim();
+  const slug = napSlug(name);
+  const companyValid = name.length > 0 && name.length <= 80 && slug.length >= 2;
+  const canSubmit = !working && recipientValid && (audit ? urlValid : prompt.trim().length > 0) && (!nap || companyValid);
+  const problem = nap
+    ? name && !companyValid
+      ? name.length > 80
+        ? "That company name is too long."
+        : "The company name needs letters or numbers."
+      : null
+    : audit && url.trim() && !urlValid
+      ? "That URL doesn't look right."
+      : r && !EMAIL_RE.test(r)
+        ? "That email doesn't look right."
+        : null;
+  const hint = nap
+    ? !name
+      ? "A company name is required"
+      : !prompt.trim()
+        ? "Add the profile link or the industry"
+        : "Ctrl / ⌘ + Enter runs it"
+    : audit && !r
+      ? "Audits need a recipient"
+      : "Ctrl / ⌘ + Enter runs it";
 
   function advance(next: Phase) {
     setPhase(next);
@@ -143,9 +230,11 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
     setReached([]);
     advance(def.steps[0]);
 
-    const body = audit
-      ? { url: url.trim(), recipient: r, instructions: instructions.trim() || null }
-      : { prompt: prompt.trim(), recipient: r || null };
+    const body = nap
+      ? { company: name, source: prompt.trim() }
+      : audit
+        ? { url: url.trim(), recipient: r, instructions: instructions.trim() || null }
+        : { prompt: prompt.trim(), recipient: r || null };
 
     let finished = false;
     const handle = (event: string, data: Record<string, unknown>) => {
@@ -153,18 +242,42 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
       else if (event === "status" && typeof data.phase === "string" && data.phase in PHASE_LABEL) advance(data.phase as Phase);
       else if (event === "done") {
         finished = true;
-        const email = (data.email ?? { sent: false, reason: "no email result" }) as Email;
-        const pdfUrl = String(data.pdfUrl ?? "");
-        const a = data.audit as { clientName?: string; grade?: string } | undefined;
-        const p = (data.proposal ?? data.flyer) as { client?: string } | undefined;
-        const headline = audit
-          ? `${a?.clientName ?? "Site"} — grade ${a?.grade ?? "?"}`
-          : `${def.key === "proposal" ? "Proposal" : "Flyer"} for ${p?.client ?? "client"}`;
-        setResult({ headline, pdfUrl, email });
+        if (nap) {
+          const n = (data.nap ?? {}) as NapResult;
+          const pageUrl = String(data.pageUrl ?? "");
+          const facts = [`${n.siteCount ?? "?"} sites`, n.industry, n.location].filter(Boolean).join(" · ");
+          const notes = [n.summary, n.leftOut && `Left off: ${n.leftOut}`].filter((x): x is string => !!x);
+          if (n.dropped?.length) notes.push(`Not listed, their address didn't check out: ${n.dropped.join(", ")}.`);
+          if (n.webSearch === false) notes.push("Web research wasn't available for this run, so the list comes from what the model knows about the industry and area.");
+          setResult({
+            headline: `NAP checklist for ${n.clientName ?? name}`,
+            ok: true,
+            status: `${n.replaced ? "Replaced the page at" : "Published at"} ${pageUrl.replace(/^https?:\/\//, "")} · ${facts}`,
+            url: pageUrl,
+            urlLabel: "Open page ↗",
+            notes,
+          });
+        } else {
+          const email = (data.email ?? { sent: false, reason: "no email result" }) as Email;
+          const a = data.audit as { clientName?: string; grade?: string } | undefined;
+          const p = (data.proposal ?? data.flyer) as { client?: string } | undefined;
+          const headline = audit
+            ? `${a?.clientName ?? "Site"} — grade ${a?.grade ?? "?"}`
+            : `${def.key === "proposal" ? "Proposal" : "Flyer"} for ${p?.client ?? "client"}`;
+          setResult({
+            headline,
+            ok: email.sent,
+            status: email.sent ? `Emailed to ${email.to ?? "the recipient"}` : `Not emailed — ${email.reason ?? "unknown reason"}`,
+            url: String(data.pdfUrl ?? ""),
+            urlLabel: "Open PDF ↗",
+            notes: [],
+          });
+        }
         advance("done");
         haptic("save");
-        // Ready for the next one; the result card (with its PDF link) stays until the next run.
+        // Ready for the next one; the result card (with its link) stays until the next run.
         setPrompt("");
+        setCompany("");
         setUrl("");
         setDraft("");
       } else if (event === "error") {
@@ -218,7 +331,11 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
         }
       }
       if (!finished) {
-        setError("The engine stopped before it finished (it may have timed out). Check the archive and inbox before running it again.");
+        setError(
+          nap
+            ? "The engine stopped before it finished (it may have timed out). Open the page address to see whether it was published before running it again."
+            : "The engine stopped before it finished (it may have timed out). Check the archive and inbox before running it again.",
+        );
         setPhase("error");
       }
     } catch (err) {
@@ -229,6 +346,7 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
 
   function clear() {
     setPrompt("");
+    setCompany("");
     setUrl("");
     setInstructions("");
     setDraft("");
@@ -255,7 +373,16 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
         }}
         style={{ display: "grid", gap: 12 }}
       >
-        {audit ? (
+        {nap ? (
+          <>
+            <Field label="Company name" hint={slug.length >= 2 ? `digitalhorizon.dev/${slug}` : "required"} htmlFor={id("company")}>
+              <input id={id("company")} className="input" type="text" value={company} onChange={(e) => setCompany(e.target.value)} onKeyDown={onCmdEnter} disabled={working} required maxLength={80} placeholder="Acme Plumbing" autoComplete="off" spellCheck={false} data-1p-ignore="true" data-lpignore="true" />
+            </Field>
+            <Field label="Google Business Profile link or industry" htmlFor={id("prompt")}>
+              <textarea id={id("prompt")} className="input" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onCmdEnter} disabled={working} placeholder="Paste the Google Business Profile link, or type the industry: “plumber in Reno, NV”" style={{ resize: "vertical" }} />
+            </Field>
+          </>
+        ) : audit ? (
           <>
             <Field label="Website" htmlFor={id("url")}>
               <input id={id("url")} className="input" type="text" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={onCmdEnter} disabled={working} placeholder="example.com" autoComplete="off" spellCheck={false} />
@@ -383,26 +510,28 @@ function Steps({ def, phase, reached }: { def: EngineDef; phase: Phase; reached:
 
 function ResultCard({ result }: { result: Result }) {
   const [copied, setCopied] = useState(false);
-  const { email } = result;
   return (
     <div style={{ display: "grid", gap: 10, padding: 14, borderRadius: 12, background: "var(--color-card)", border: `1px solid ${tint("var(--color-green)", 30)}` }}>
       <div style={{ fontWeight: 600, fontSize: 15, color: "var(--color-text)" }}>
         <span style={{ color: "var(--color-green)" }}>✓</span> {result.headline}
       </div>
-      <div style={{ fontSize: 13, color: email.sent ? "var(--color-green)" : "var(--color-amber)" }}>
-        {email.sent ? `Emailed to ${email.to ?? "the recipient"}` : `Not emailed — ${email.reason ?? "unknown reason"}`}
-      </div>
-      {result.pdfUrl && (
+      <div style={{ fontSize: 13, color: result.ok ? "var(--color-green)" : "var(--color-amber)", overflowWrap: "anywhere" }}>{result.status}</div>
+      {result.notes.map((note) => (
+        <p key={note} style={{ margin: 0, fontSize: 12.5, lineHeight: 1.55, color: "var(--color-muted)" }}>
+          {note}
+        </p>
+      ))}
+      {result.url && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <a className="btn btn-primary" href={result.pdfUrl} target="_blank" rel="noreferrer">
-            Open PDF ↗
+          <a className="btn btn-primary" href={result.url} target="_blank" rel="noreferrer">
+            {result.urlLabel}
           </a>
           <button
             type="button"
             className="btn"
             onClick={async () => {
               try {
-                await navigator.clipboard.writeText(result.pdfUrl);
+                await navigator.clipboard.writeText(result.url);
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1600);
               } catch {}
