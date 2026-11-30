@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/i/:path*", headers: [...privatePublicHeaders, { key: "X-Frame-Options", value: "DENY" }] },
+      // Live quotes: also reached as digitalhorizon.dev/quote/<id>, which forwards here.
+      { source: "/quote/:path*", headers: [...privatePublicHeaders, { key: "X-Frame-Options", value: "DENY" }] },
       { source: "/api/public/:path*", headers: privatePublicHeaders },
       // The board links invoice PDFs through the mount; same rules as at the root.
       { source: `${MOUNT}/api/public/:path*`, headers: privatePublicHeaders },

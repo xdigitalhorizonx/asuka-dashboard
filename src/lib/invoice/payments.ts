@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import Stripe from "stripe";
 import { recordInvoiceTransaction } from "./customers";
+import { notifyQuotePaid } from "./notify";
 import { getInvoiceWithIntents, recordPayment, recordPaymentIntent, recordSubscription, type PaymentIntentRecord } from "./store";
 import { cardFeeAllCards, effectiveCardFeePercent } from "./validate";
 import {
@@ -199,6 +200,8 @@ async function recordSucceeded(inv: Invoice, pi: Stripe.PaymentIntent): Promise<
     console.error(`invoice ${inv.number}: customers tab update failed`, err);
   }
   await startSubscriptions(inv.id, pi, payment.paidAt);
+  // After the subscriptions, so the email can say when the monthly billing starts.
+  await notifyQuotePaid(inv.id, payment);
 }
 
 async function refreshed(id: string): Promise<Invoice> {
@@ -556,6 +559,10 @@ export async function invoicePaymentForCharge(
   if (pi.status !== "succeeded" || pi.metadata?.invoice_id !== invoiceId) return null;
   const payment = paymentFromIntent(pi, await latestCharge(pi));
   await recordPayment(invoiceId, payment);
-  if (opts.startSubscriptions) await startSubscriptions(invoiceId, pi, payment.paidAt);
+  if (opts.startSubscriptions) {
+    await startSubscriptions(invoiceId, pi, payment.paidAt);
+    // The client may have closed the page before it could report the payment.
+    await notifyQuotePaid(invoiceId, payment);
+  }
   return { invoice: (await getInvoiceWithIntents(invoiceId))?.invoice ?? found.invoice, payment };
 }

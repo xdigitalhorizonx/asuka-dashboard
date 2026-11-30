@@ -377,7 +377,7 @@ export function totalsWarnings(services: ParsedService[], totals: ParsedProposal
 }
 
 /** A totals figure: "$2,494.99" → 2494.99, "FREE" → 0 (a stray "/ mo" is ignored). */
-function readTotal(text: string): number | null {
+export function readTotal(text: string): number | null {
   const p = readPrice(text);
   return p.readable ? p.amount : null;
 }
@@ -631,7 +631,7 @@ function readServiceRows(lines: Line[], cols: TableCols, join: (ls: Line[]) => s
   return services;
 }
 
-function toService(name: string, description: string, type: string, priceText: string, priceNote: string, warnings: string[]): ParsedService {
+export function toService(name: string, description: string, type: string, priceText: string, priceNote: string, warnings: string[]): ParsedService {
   if (!name) warnings.push(`A service row has no name (TYPE “${type}”, PRICE “${priceText}”).`);
   const price = readPrice(priceText);
   const typeInterval = intervalOfType(type);

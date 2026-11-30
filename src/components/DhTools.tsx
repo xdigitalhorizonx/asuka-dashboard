@@ -14,6 +14,11 @@ import { at } from "@/lib/mount";
  * the console's. As on the console, every engine stays mounted: switching the dropdown — or
  * another dock section, see Dashboard — only hides a pane, so a run keeps streaming meanwhile.
  *
+ * A proposal is also published as a live quote: a page at digitalhorizon.dev/quote/<id> that
+ * the client can open for seven days, then it expires. Tick "Let the client approve and pay
+ * from the quote" and that page also takes the proposal's initial investment by card (see
+ * src/app/quote and src/lib/quote); leave it unticked and the page only shows the quote.
+ *
  * The NAP tool takes a company name and its Google Business Profile link or industry instead of
  * a recipient and a prompt. It audits the business, builds a listings checklist for its industry
  * and area, and publishes it as that client's own encrypted logins page at
@@ -37,7 +42,28 @@ type Phase =
   | "error";
 type Email = { sent: boolean; reason?: string; to?: string };
 /** What a finished run shows: a headline, how it went, the thing it made, and any notes. */
-type Result = { headline: string; ok: boolean; status: string; url: string; urlLabel: string; notes: string[] };
+type Result = {
+  headline: string;
+  ok: boolean;
+  status: string;
+  url: string;
+  urlLabel: string;
+  notes: string[];
+  /** A proposal's live quote: its own row of buttons above the PDF's. */
+  quote?: { url: string; line: string; ok: boolean };
+};
+/** What the proposal engine reports about the live quote it published (or why it couldn't). */
+type QuoteInfo = {
+  url?: string;
+  validThrough?: string;
+  payRequested?: boolean;
+  payOnline?: boolean;
+  payOffReason?: string;
+  dueAtApproval?: string;
+  thenRecurring?: string;
+  pdfAttached?: boolean;
+  error?: string;
+};
 type NapResult = {
   clientName?: string;
   industry?: string;
@@ -99,10 +125,10 @@ const ENGINES: EngineDef[] = [
   {
     key: "proposal",
     label: "Proposal engine",
-    steps: ["drafting", "parsing", "rendering", "uploading", "emailing"],
-    hint: "Describe the client and the engagement. Example: “Generate a proposal for Tahoe Luxury, a luxury rental company in Lake Tahoe. Standard web + SEO bundle.”",
+    steps: ["drafting", "parsing", "publishing", "rendering", "uploading", "emailing"],
+    hint: "Describe the client and the engagement. Example: “Generate a proposal for Tahoe Luxury, a luxury rental company in Lake Tahoe. Standard web + SEO bundle.” You get the PDF and a live quote link that works for 7 days.",
     busyLabel: "Proposal — running",
-    lands: "PDFs land in the Central Dogma archive",
+    lands: "you get a PDF and a live quote link (7 days)",
   },
   {
     key: "audit",
@@ -170,6 +196,8 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
   const [url, setUrl] = useState("");
   const [recipient, setRecipient] = useState("");
   const [instructions, setInstructions] = useState("");
+  /** Proposal engine only: the live quote also takes payment. Off unless ticked for this run. */
+  const [payOnline, setPayOnline] = useState(false);
   const [draft, setDraft] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [reached, setReached] = useState<Phase[]>([]);
@@ -178,6 +206,7 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
   const outRef = useRef<HTMLDivElement>(null);
   const audit = def.key === "audit";
   const nap = def.key === "nap";
+  const proposal = def.key === "proposal";
   const working = isWorking(phase);
 
   useEffect(() => onBusy(def.key, working), [def.key, working, onBusy]);
@@ -235,7 +264,7 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
       ? { company: name, source: prompt.trim() }
       : audit
         ? { url: url.trim(), recipient: r, instructions: instructions.trim() || null }
-        : { prompt: prompt.trim(), recipient: r || null };
+        : { prompt: prompt.trim(), recipient: r || null, ...(proposal ? { payOnline } : {}) };
 
     let finished = false;
     const handle = (event: string, data: Record<string, unknown>) => {
@@ -265,13 +294,32 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
           const headline = audit
             ? `${a?.clientName ?? "Site"} — grade ${a?.grade ?? "?"}`
             : `${def.key === "proposal" ? "Proposal" : "Flyer"} for ${p?.client ?? "client"}`;
+          // Proposals: the live quote link, when it expires, and whether it takes payment.
+          const qi = proposal ? ((data.quote ?? { error: "the engine didn't report a live quote" }) as QuoteInfo) : null;
+          const notes: string[] = [];
+          let quote: Result["quote"];
+          if (qi?.url) {
+            const pays = qi.payOnline
+              ? `The client can approve and pay ${qi.dueAtApproval ?? "the initial investment"} by card on it${qi.thenRecurring ? `, then ${qi.thenRecurring} bills automatically` : ""}.`
+              : qi.payRequested
+                ? "Online payment is OFF on it."
+                : "View only: no online payment (the box wasn't ticked).";
+            quote = { url: qi.url, ok: !qi.payRequested || !!qi.payOnline, line: `Live quote · works through ${qi.validThrough ?? "7 days from now"}, then the link expires. ${pays}` };
+            if (qi.payRequested && !qi.payOnline) {
+              notes.push(`Online payment was left off: ${qi.payOffReason ?? "the prices couldn't be billed as written."} Fix the prices in the prompt and generate again, or bill it from the Invoices tab.`);
+            }
+            if (qi.pdfAttached === false) notes.push("The quote page has no Download PDF button: the PDF couldn't be attached to it. The PDF below and the emailed copy are fine.");
+          } else if (qi) {
+            notes.push(`No live quote link this time: ${qi.error ?? "unknown reason"}. The PDF was still made.`);
+          }
           setResult({
             headline,
             ok: email.sent,
             status: email.sent ? `Emailed to ${email.to ?? "the recipient"}` : `Not emailed — ${email.reason ?? "unknown reason"}`,
             url: String(data.pdfUrl ?? ""),
             urlLabel: "Open PDF ↗",
-            notes: [],
+            notes,
+            ...(quote ? { quote } : {}),
           });
         }
         advance("done");
@@ -281,6 +329,8 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
         setCompany("");
         setUrl("");
         setDraft("");
+        // Each proposal decides this for itself: the next one starts with the box unticked.
+        setPayOnline(false);
       } else if (event === "error") {
         finished = true;
         setError(typeof data.message === "string" ? data.message : "Unknown error");
@@ -350,6 +400,7 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
     setCompany("");
     setUrl("");
     setInstructions("");
+    setPayOnline(false);
     setDraft("");
     setResult(null);
     setError(null);
@@ -403,6 +454,30 @@ function EnginePane({ def, onBusy }: { def: EngineDef; onBusy: (k: EngineKey, bu
             <Field label="Prompt" htmlFor={id("prompt")}>
               <textarea id={id("prompt")} className="input" rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onCmdEnter} disabled={working} placeholder={def.key === "proposal" ? "Who's the client, and what are we proposing?" : "Who's it for, and what's the offer?"} style={{ resize: "vertical" }} />
             </Field>
+            {proposal && (
+              <label htmlFor={id("pay")} style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", gap: 10, alignItems: "start", minHeight: 44, cursor: working ? "default" : "pointer" }}>
+                <input
+                  id={id("pay")}
+                  type="checkbox"
+                  checked={payOnline}
+                  onChange={(e) => {
+                    setPayOnline(e.target.checked);
+                    haptic("tap");
+                  }}
+                  disabled={working}
+                  aria-describedby={id("pay-help")}
+                  style={{ width: 20, height: 20, margin: "2px 0 0", accentColor: "var(--color-primary)", cursor: "inherit" }}
+                />
+                <span style={{ display: "grid", gap: 2 }}>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text)" }}>Let the client approve and pay from the quote</span>
+                  <span id={id("pay-help")} style={{ fontSize: 12.5, lineHeight: 1.45, color: "var(--color-muted)" }}>
+                    {payOnline
+                      ? "The live quote gets an Approve & pay box: the client pays the initial investment by card, monthly items then bill automatically, and the paid invoice is emailed to you."
+                      : "Off: the live quote only shows the proposal. Nothing on it takes payment."}
+                  </span>
+                </span>
+              </label>
+            )}
           </>
         )}
 
@@ -509,8 +584,26 @@ function Steps({ def, phase, reached }: { def: EngineDef; phase: Phase; reached:
   );
 }
 
-function ResultCard({ result }: { result: Result }) {
+function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1600);
+        } catch {}
+      }}
+    >
+      {copied ? "Copied" : label}
+    </button>
+  );
+}
+
+function ResultCard({ result }: { result: Result }) {
   return (
     <div style={{ display: "grid", gap: 10, padding: 14, borderRadius: 12, background: "var(--color-card)", border: `1px solid ${tint("var(--color-green)", 30)}` }}>
       <div style={{ fontWeight: 600, fontSize: 15, color: "var(--color-text)" }}>
@@ -522,24 +615,24 @@ function ResultCard({ result }: { result: Result }) {
           {note}
         </p>
       ))}
+      {result.quote && (
+        <div style={{ display: "grid", gap: 8, padding: 12, borderRadius: 10, background: tint("var(--color-blue)", 6), border: `1px solid ${tint("var(--color-blue)", 22)}` }}>
+          <div style={{ fontSize: 13, lineHeight: 1.5, color: result.quote.ok ? "var(--color-text)" : "var(--color-amber)" }}>{result.quote.line}</div>
+          <div style={{ fontSize: 12.5, color: "var(--color-blue)", overflowWrap: "anywhere" }}>{result.quote.url.replace(/^https?:\/\//, "")}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <a className="btn btn-primary" href={result.quote.url} target="_blank" rel="noreferrer">
+              Open live quote ↗
+            </a>
+            <CopyButton text={result.quote.url} label="Copy quote link" />
+          </div>
+        </div>
+      )}
       {result.url && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <a className="btn btn-primary" href={result.url} target="_blank" rel="noreferrer">
+          <a className={result.quote ? "btn" : "btn btn-primary"} href={result.url} target="_blank" rel="noreferrer">
             {result.urlLabel}
           </a>
-          <button
-            type="button"
-            className="btn"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(result.url);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1600);
-              } catch {}
-            }}
-          >
-            {copied ? "Copied" : "Copy link"}
-          </button>
+          <CopyButton text={result.url} label={result.quote ? "Copy PDF link" : "Copy link"} />
         </div>
       )}
     </div>

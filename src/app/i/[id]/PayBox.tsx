@@ -74,8 +74,14 @@ export function PayBox(props: {
   contactEmail: string;
   /** Recurring lines billed by a subscription after today; non-empty → the card is saved. */
   recurring: Recurring[];
+  /**
+   * Set when the box sits on a live quote (/quote/<id>) instead of the invoice's own page:
+   * the API is reached under the board's mount (quote pages are also served through
+   * digitalhorizon.dev, which forwards only that), and a bank redirect returns to the quote.
+   */
+  quote?: { id: string; apiBase: string };
 }) {
-  const { invoiceId, balance, part, later, cardFeePercent, cardFeeAllCards, publishableKey, testMode, email, name, contactEmail, recurring } = props;
+  const { invoiceId, balance, part, later, cardFeePercent, cardFeeAllCards, publishableKey, testMode, email, name, contactEmail, recurring, quote: onQuote } = props;
   const saveCard = recurring.length > 0;
   const router = useRouter();
   const mountRef = useRef<HTMLDivElement>(null);
@@ -91,7 +97,9 @@ export function PayBox(props: {
    * after, and a deposit invoice then re-renders this box for the balance (no renewal, no "later").
    */
   const [receipt, setReceipt] = useState<{ total: number; saved: string; later: number } | null>(null);
-  const api = `/api/public/invoices/${invoiceId}`;
+  const api = onQuote ? onQuote.apiBase : `/api/public/invoices/${invoiceId}`;
+  const returnPath = onQuote ? `/quote/${onQuote.id}` : `/i/${invoiceId}`;
+  const quoteId = onQuote?.id;
 
   const finish = useCallback(
     async (paymentIntentId: string) => {
@@ -179,7 +187,7 @@ export function PayBox(props: {
     }
     const { error: ctErr, confirmationToken } = await stripe.createConfirmationToken({
       elements,
-      params: { return_url: `${window.location.origin}/i/${invoiceId}` },
+      params: { return_url: `${window.location.origin}${returnPath}` },
     });
     if (ctErr || !confirmationToken) {
       setError(ctErr?.message || "The card details couldn't be read. Please try again.");
@@ -208,6 +216,7 @@ export function PayBox(props: {
       confirmationTokenId: tokenId,
       expectedTotalCents: cents(quote.total),
       part: part ?? "",
+      ...(quoteId ? { quoteId } : {}),
     });
     if (!r.ok) {
       if (r.status === 409 && r.data.quote) {

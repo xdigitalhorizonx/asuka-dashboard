@@ -84,8 +84,22 @@ export interface InvoiceDoc {
     /** As printed on the proposal, e.g. "September 18, 2026". */
     proposalDate: string;
   };
+  /**
+   * Set when the client made this invoice themselves by approving a live quote
+   * (/quote/<id>). Paying it emails Brandon the paid invoice (see lib/invoice/notify.ts).
+   */
+  quote?: InvoiceQuoteRef;
   createdAt: string;
   updatedAt: string;
+}
+
+/** The live quote an invoice came from, and who approved it there. */
+export interface InvoiceQuoteRef {
+  /** The quote's id (its link is /quote/<id>). */
+  id: string;
+  /** The name the client typed when approving. */
+  approvedBy: string;
+  approvedAt: string;
 }
 
 /** Payments Brandon keys in by hand: they arrive outside Stripe, so they carry no card fee. */

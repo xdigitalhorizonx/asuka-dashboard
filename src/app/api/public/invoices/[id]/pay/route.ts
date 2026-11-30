@@ -3,6 +3,8 @@ import { invoiceErrorResponse, invoiceUrl, publicOrigin } from "@/lib/invoice/ht
 import { payInvoice } from "@/lib/invoice/payments";
 import { clientIp, rateLimited } from "@/lib/invoice/ratelimit";
 import { isInvoiceId } from "@/lib/invoice/store";
+import { quoteOrigin, quoteUrl } from "@/lib/quote/http";
+import { getQuote, isQuoteId } from "@/lib/quote/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,11 +22,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: "Too many payment attempts — please wait a few minutes, or contact us to pay." }, { status: 429 });
   }
   try {
-    const body = (await req.json().catch(() => ({}))) as { confirmationTokenId?: string; expectedTotalCents?: number; part?: unknown };
+    const body = (await req.json().catch(() => ({}))) as { confirmationTokenId?: string; expectedTotalCents?: number; part?: unknown; quoteId?: unknown };
     const expected = Number(body.expectedTotalCents);
     if (!Number.isInteger(expected) || expected <= 0) return NextResponse.json({ error: "Missing the amount you reviewed — please review the payment again." }, { status: 400 });
     const part = typeof body.part === "string" ? body.part : "";
-    const result = await payInvoice(id, String(body.confirmationTokenId || ""), expected, invoiceUrl(publicOrigin(req), id), part);
+    // Paid from a live quote: a bank redirect goes back to the quote, not the invoice's own page.
+    const quote = typeof body.quoteId === "string" && isQuoteId(body.quoteId) ? await getQuote(body.quoteId) : null;
+    const returnUrl = quote?.approval?.invoiceId === id ? quoteUrl(quoteOrigin(req), quote.doc.id) : invoiceUrl(publicOrigin(req), id);
+    const result = await payInvoice(id, String(body.confirmationTokenId || ""), expected, returnUrl, part);
     return NextResponse.json(result);
   } catch (err) {
     return invoiceErrorResponse(err, "The payment could not be started");

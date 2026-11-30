@@ -753,6 +753,8 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
                           : "Voided"}
                     {inv.subscriptions.map((s) => ` · ${fmtMoney(s.amount)}/${PER[s.interval]} from ${fmtShortDate(localYmd(s.startsAt))}`).join("")}
                     {inv.status === "open" && !inv.subscriptions.length && recurringGroups(inv.lines).map((g) => ` · then ${fmtMoney(g.amount)}/${PER[g.interval]}`).join("")}
+                    {/* Made by the client approving a live quote (/quote/<id>), not created here. */}
+                    {inv.quote ? ` · from a live quote, approved by ${inv.quote.approvedBy}` : ""}
                   </span>
                   {missingSubs(inv) &&
                     (noCardForSubs(inv) ? (

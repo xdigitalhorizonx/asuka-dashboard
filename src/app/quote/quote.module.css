@@ -1,0 +1,310 @@
+/* ───────────── Live quote (public) · additions to the live-invoice styles ─────────────
+   The quote page is built from the invoice page's classes (../i/invoice.module.css: paper,
+   stripe, items, pay panel, …) so the two read as one family. Only what a quote has and an
+   invoice doesn't lives here. Every class is used inside `.page` from that module, which is
+   where the colour variables (--ink, --pink-ink, …) come from. */
+
+.title {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .title {
+    font-size: 23px;
+  }
+}
+
+.summary {
+  margin: 20px 0 0;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--blush);
+  border-left: 3px solid var(--pink-soft);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+/* ───── price column: the proposal's own wording ("$435 / mo", "FREE") ───── */
+.price {
+  text-align: right;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.priceNote {
+  text-align: right;
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: normal;
+}
+
+/* The price cell wraps its note instead of squeezing the service name on a phone. */
+.priceCell {
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .priceCell {
+    max-width: 132px;
+  }
+}
+
+/* "✓ Approved & paid" stays on one line; the thank-you drops under it when there's no room. */
+.stampWrap {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.stampWrap > span:first-child {
+  white-space: nowrap;
+}
+
+/* ───── the three totals ───── */
+.tiles {
+  margin-top: 18px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.tile {
+  padding: 14px 16px;
+  border-radius: 14px;
+  text-align: center;
+  min-width: 0;
+}
+.tileLabel {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tileValue {
+  margin-top: 4px;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.tileBlue {
+  background: rgba(167, 201, 237, 0.24);
+}
+.tileBlue .tileValue {
+  color: var(--blue-ink);
+}
+.tileGreen {
+  background: rgba(126, 207, 151, 0.2);
+}
+.tileGreen .tileValue {
+  color: var(--green-ink);
+}
+.tilePink {
+  background: rgba(242, 167, 198, 0.26);
+}
+.tilePink .tileValue {
+  color: var(--pink-ink);
+}
+@media (max-width: 640px) {
+  .tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tile {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+  }
+  .tileValue {
+    margin-top: 0;
+    font-size: 22px;
+  }
+}
+
+/* ───── additional services: name + free-text pricing ───── */
+.addOns {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.addOn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 12px;
+  padding: 11px 16px;
+  font-size: 14px;
+}
+.addOn + .addOn {
+  border-top: 1px solid var(--line);
+}
+.addOn span:first-child {
+  font-weight: 700;
+}
+.addOn span:last-child {
+  color: var(--muted);
+  text-align: right;
+}
+@media (max-width: 560px) {
+  .addOn {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .addOn span:last-child {
+    text-align: left;
+  }
+}
+
+/* ───── notes (the proposal's commitments) ───── */
+.noteBlock {
+  padding: 16px 18px 6px;
+  border-radius: 14px;
+  background: rgba(126, 207, 151, 0.13);
+  border-left: 3px solid var(--green);
+}
+.noteBlock p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* ───── "ready to move forward" ───── */
+.next {
+  margin-top: 26px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: rgba(167, 201, 237, 0.2);
+  border: 1px solid rgba(167, 201, 237, 0.55);
+}
+.nextTitle {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 800;
+}
+.next p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+.nextContact {
+  margin-top: 10px !important;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+.next a {
+  color: var(--blue-ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+.next a:hover {
+  text-decoration: underline;
+}
+
+/* ───── validity line under the title ───── */
+.validity {
+  margin-top: 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ───── approve form (inside the pay panel) ───── */
+.approvedBy {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(89, 192, 127, 0.13);
+  color: var(--green-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.form {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+}
+.field {
+  display: grid;
+  gap: 5px;
+}
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px; /* under 16px, iOS zooms the page on focus */
+  transition: border-color 160ms, box-shadow 160ms;
+}
+.input::placeholder {
+  color: #9a8f9b;
+}
+.input:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(79, 147, 218, 0.18);
+}
+.input[aria-invalid="true"] {
+  border-color: var(--rose);
+}
+.check {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  font-size: 14px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.check input {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: #e85c97;
+  cursor: pointer;
+}
+.check input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* ───── a closed quote (expired, withdrawn): one small centred card ───── */
+.closed {
+  text-align: center;
+}
+.closed p {
+  margin: 10px auto 0;
+  max-width: 420px;
+  color: var(--muted);
+}
+.closed a {
+  color: var(--blue-ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+@media print {
+  .next,
+  .validity a {
+    break-inside: avoid;
+  }
+}

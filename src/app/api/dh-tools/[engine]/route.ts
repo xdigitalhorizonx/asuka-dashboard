@@ -21,6 +21,10 @@ function fail(status: number, error: string) {
  * templates, archive and email, and for the NAP tool the client checklist
  * pages it publishes — live only in the digital-horizon repo, so this tab and
  * the Central Dogma console always run the same code.
+ *
+ * The body goes through untouched. For a proposal it may carry `payOnline: true`
+ * (the form's "Let the client approve and pay from the quote" box); the engine
+ * then calls back into this app (/api/service/quotes) to publish the live quote.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ engine: string }> }) {
   const { engine } = await params;

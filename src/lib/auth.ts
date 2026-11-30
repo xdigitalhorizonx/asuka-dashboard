@@ -74,6 +74,19 @@ export function bearerMatchesCron(req: Request): boolean {
 }
 
 /**
+ * The shared secret between this board and the Digital Horizon site (the DH Tools relay
+ * sends it there; the site's proposal engine sends it back to publish a live quote).
+ * Under 32 characters counts as unset.
+ */
+export function bearerMatchesTools(req: Request): boolean {
+  const expected = process.env.DH_TOOLS_TOKEN || "";
+  if (expected.length < 32) return false;
+  const h = req.headers.get("authorization") || "";
+  const t = h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
+  return t.length > 0 && timingSafeEqual(t, expected);
+}
+
+/**
  * Only allow same-origin relative redirects after login. The value goes back to the
  * browser as a relative Location, so it has to be a plain path: browsers read a
  * backslash as a slash, which would turn "/" + "\" + "host" into another site.

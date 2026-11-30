@@ -138,8 +138,14 @@ function finalize(input: InvoiceInput): Omit<InvoiceInput, "lines"> & { lines: I
   return { ...rest, ...keep, lines, total: invoiceTotals(lines, discount).total };
 }
 
-export async function createInvoice(input: InvoiceInput): Promise<Invoice> {
-  const id = randomId(24);
+/**
+ * `opts.id` lets a caller that must be idempotent (approving a live quote) choose the id up
+ * front: a second create with the same id throws ObjectExistsError instead of making a twin.
+ */
+export async function createInvoice(input: InvoiceInput, opts: { id?: string } = {}): Promise<Invoice> {
+  const id = opts.id ?? randomId(24);
+  if (!isInvoiceId(id)) throw new Error("invalid invoice id");
+  if (opts.id && (await listObjects(`${INVOICES_PREFIX}${id}/doc-`)).length) throw new ObjectExistsError(docPath(id, 1));
   const number = await claimNumber();
   const now = new Date().toISOString();
   const doc: InvoiceDoc = { ...finalize(input), id, number, version: 1, voided: false, createdAt: now, updatedAt: now };
@@ -160,6 +166,7 @@ export async function saveVersion(current: Invoice, next: Partial<InvoiceInput> 
     cardFeePercent: current.cardFeePercent,
     notes: current.notes,
     ...(current.source ? { source: current.source } : {}),
+    ...(current.quote ? { quote: current.quote } : {}),
     ...(current.discount ? { discount: current.discount } : {}),
     ...(current.depositPercent ? { depositPercent: current.depositPercent } : {}),
   };

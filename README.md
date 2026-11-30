@@ -30,6 +30,10 @@ invoice links stay on this project's own host, `asuka-dashboard-jet.vercel.app`.
   edit it, then **Create live invoice** gives a public link (`/i/<id>`) the client opens without a
   login: view, download a real PDF, and pay by card (Stripe Payment Element in DH branding).
   See *Invoices* below.
+- **Live quotes** — every proposal made on the DH Tools tab also gets a link
+  (`digitalhorizon.dev/quote/<id>`) the client can open for 7 days. Tick *Let the client approve and
+  pay from the quote* and that page takes the initial investment by card and emails you the paid
+  invoice. See *Live quotes* below.
 - CRM kanban: New Lead, **Appointment Set**, Proposal Sent, Closed/Won, Lost — SMS leads land in **New Lead**
   - per-lead timestamped **note log** (add / delete), editable background block, lead search
   - leads in Appointment Set carry an appointment date/time that shows on the Calendar and the Overview
@@ -341,6 +345,46 @@ proposal from the row menu.
 - **Not handled yet:** a refund made in Stripe doesn't re-open the invoice (it does update the
   Customers tab via the webhook) or cancel its subscription.
 
+## Live quotes
+
+**Flow:** DH Tools → Proposal engine → (optionally tick *Let the client approve and pay from the
+quote*) → Generate. The result card and the emailed proposal carry the PDF **and** a live link,
+`https://digitalhorizon.dev/quote/<24-char id>`, which is also printed on the PDF's last page.
+
+- **Seven days, then it expires.** A quote works through the end of the 7th day after it was made
+  (Carson City time), so "valid through December 7" means all of December 7. After that the link
+  shows only "This quote has expired" with how to reach us, and its PDF and approve endpoints answer
+  410. A quote that was **paid** never expires (the client keeps their receipt); voiding its invoice
+  withdraws it.
+- **The box decides whether it takes payment.** Unticked (the default, and it resets after every
+  run): the page shows the proposal and nothing on it can be paid. Ticked: the page gets an
+  *Approve & pay* box. The client types their name and an email for the receipt and approves; that
+  makes an ordinary invoice (it shows on the Invoices tab, "approved by …" kept on it) for the
+  proposal's **initial investment** — every one-time line plus the first period of every recurring
+  line — and the same pay box as `/i/<id>` takes the card. Card fee, saved card and the monthly
+  Stripe subscription all work exactly as described under *Invoices*.
+- **It only charges what the quote says.** Nobody reviews this invoice before the client pays it,
+  so online payment is offered only when every price reads as a single amount, the lines add up to
+  the stated totals, and what's charged equals the stated INITIAL INVESTMENT
+  (`src/lib/quote/billing.ts`). Otherwise the quote is published view-only and the result card says
+  why ("Online payment was left off: …").
+- **You get the paid invoice by email.** When a quote invoice is paid by card, the paid invoice PDF
+  is emailed to brandon@digitalhorizon.dev with who approved, what was paid and when the monthly
+  billing starts (`src/lib/invoice/notify.ts`). Once per payment — from the page, the Stripe webhook
+  or a reload, whichever gets there first; a failed send is retried by the next one. The board has
+  no mail credentials: it hands the message to digitalhorizon.dev
+  (`POST /api/centraldogma/owner-mail`, bearer `DH_TOOLS_TOKEN`), which sends it through its Resend
+  account, only ever to the owner's inbox. Invoices you create yourself don't send this.
+- **Where things live.** The proposal engine (digital-horizon repo) publishes the quote here before
+  it renders the PDF: `POST /api/service/quotes` then `PUT /api/service/quotes/<id>/pdf`, both
+  bearer `DH_TOOLS_TOKEN` and outside the login gate (`proxy.ts`). The page is `src/app/quote/[id]`;
+  storage is write-once under `quotes/<id>/` (`doc.json`, `proposal.pdf`, `approval.json`). The
+  site forwards `/quote/<id>` to this deployment, so everything the page requests from the browser
+  goes through `at()` like the board's own pages. If the board can't be reached when a proposal is
+  generated, the PDF is still made and emailed, without a link, and the result says so.
+- `QUOTE_PUBLIC_ORIGIN` — optional; where quote links point. Default `https://digitalhorizon.dev`.
+- Tests: `npx tsx scripts/test-quote.ts`.
+
 Env vars (Vercel → Settings → Environment Variables, then redeploy):
 
 - `STRIPE_SECRET_KEY` — Digital Horizon secret key (`sk_live_…`); also used by **⟳ SYNC STRIPE**
@@ -358,6 +402,6 @@ Env vars (Vercel → Settings → Environment Variables, then redeploy):
 - Preview/Development get Stripe **test** keys; only Production has the live ones.
 
 Local dev: without `BLOB_READ_WRITE_TOKEN`, files and invoices live under `./.asuka-local-blobs`
-(gitignored). Tests: `npx tsx scripts/test-invoice-core.mts`, `npx tsx scripts/test-proposal.ts`, `npx tsx scripts/test-invoice-pdf.ts`.
+(gitignored). Tests: `npx tsx scripts/test-invoice-core.mts`, `npx tsx scripts/test-proposal.ts`, `npx tsx scripts/test-invoice-pdf.ts`, `npx tsx scripts/test-quote.ts`.
 End-to-end in Stripe **test mode** (real test cards, 3-D Secure, webhook, subscriptions): `scripts/e2e-invoices.mjs`
 — setup steps are in its header.

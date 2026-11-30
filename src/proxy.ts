@@ -7,11 +7,16 @@ import { MOUNT, MOVED_PARAM, unmount } from "@/lib/mount";
  *  the home-screen assets — iOS fetches the manifest and apple-touch-icon
  *  without cookies, so they must not redirect to /login — and the customer-facing
  *  live invoices (/i/<id> + /api/public/invoices/<id>/…), where the unguessable
- *  invoice id in the URL is the credential. Everything else stays behind the login. */
+ *  invoice id in the URL is the credential, and the live quotes (/quote/<id> +
+ *  /api/public/quotes/<id>/…) the same way. /api/service is the Digital Horizon site's
+ *  proposal engine publishing a quote; each route there checks the DH_TOOLS_TOKEN bearer.
+ *  Everything else stays behind the login. */
 const OPEN = [
   "/login",
   "/i",
+  "/quote",
   "/api/public",
+  "/api/service",
   "/api/login",
   "/api/logout",
   "/api/sync",
@@ -23,8 +28,8 @@ const OPEN = [
   "/icons",
 ];
 
-/** What the branded invoice-link host serves: the live invoices and the assets they load. */
-const PAY_HOST_PATHS = ["/i", "/api/public", "/manifest.webmanifest", "/apple-touch-icon.png", "/icons"];
+/** What the branded invoice-link host serves: the live invoices and quotes, and the assets they load. */
+const PAY_HOST_PATHS = ["/i", "/quote", "/api/public", "/manifest.webmanifest", "/apple-touch-icon.png", "/icons"];
 
 /**
  * The host of INVOICE_PUBLIC_ORIGIN (e.g. pay.digitalhorizon.dev) when it's a dedicated
