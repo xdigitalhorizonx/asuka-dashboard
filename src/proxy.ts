@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, bearerMatchesCron, bearerMatchesSync, gateEnabled, verifySession } from "@/lib/auth";
+import { configuredInvoiceOrigin, invoiceUrl } from "@/lib/invoice/origin";
 import { MOUNT, MOVED_PARAM, unmount } from "@/lib/mount";
 
 /** Paths that stay reachable without a session: the login flow, the Asuka bot's
@@ -14,6 +15,7 @@ import { MOUNT, MOVED_PARAM, unmount } from "@/lib/mount";
 const OPEN = [
   "/login",
   "/i",
+  "/invoice", // the same page as /i/<id>, at the address clients are sent (lib/invoice/origin.ts)
   "/quote",
   "/api/public",
   "/api/service",
@@ -29,16 +31,17 @@ const OPEN = [
 ];
 
 /** What the branded invoice-link host serves: the live invoices and quotes, and the assets they load. */
-const PAY_HOST_PATHS = ["/i", "/quote", "/api/public", "/manifest.webmanifest", "/apple-touch-icon.png", "/icons"];
+const PAY_HOST_PATHS = ["/i", "/invoice", "/quote", "/api/public", "/manifest.webmanifest", "/apple-touch-icon.png", "/icons"];
 
 /**
  * The host of INVOICE_PUBLIC_ORIGIN (e.g. pay.digitalhorizon.dev) when it's a dedicated
- * client-facing domain. A *.vercel.app origin is the dashboard's own host, never restricted.
+ * client-facing domain. A *.vercel.app origin is the dashboard's own host, never restricted,
+ * and neither is the board's public address: the board itself is served there.
  */
 function payHost(): string {
   try {
     const host = new URL(process.env.INVOICE_PUBLIC_ORIGIN || "").host.toLowerCase();
-    return host.endsWith(".vercel.app") ? "" : host;
+    return host.endsWith(".vercel.app") || host === publicHome()?.host ? "" : host;
   } catch {
     return "";
   }
@@ -114,6 +117,21 @@ export async function proxy(req: NextRequest) {
       const to = new URL(MOUNT, home);
       if (pathname === "/") to.search = req.nextUrl.search; // e.g. ?google=connected from the OAuth callback
       to.searchParams.set(MOVED_PARAM, "1");
+      return NextResponse.redirect(to, 307);
+    }
+  }
+
+  // Invoices sent before the move are links to /i/<id> on this project's own host. Forward
+  // them to where invoices are opened now (lib/invoice/origin.ts), so no client is left on
+  // this address. Only that old shape moves: /invoice/<id> is what the site forwards here,
+  // and it is never redirected, so the two can't chase each other.
+  const oldInvoiceId = !mounted && pathname.startsWith("/i/") && !pathname.slice(3).includes("/") ? pathname.slice(3) : "";
+  const invoiceHome = configuredInvoiceOrigin();
+  if (home && invoiceHome && oldInvoiceId && (req.method === "GET" || req.method === "HEAD") && !req.headers.has(HANDLED)) {
+    const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || req.nextUrl.host).toLowerCase();
+    const to = new URL(invoiceUrl(invoiceHome, oldInvoiceId));
+    if (host !== to.host) {
+      to.search = req.nextUrl.search; // a bank redirect returns with the payment in the query
       return NextResponse.redirect(to, 307);
     }
   }

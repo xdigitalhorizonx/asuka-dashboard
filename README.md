@@ -27,7 +27,7 @@ invoice links stay on this project's own host, `asuka-dashboard-jet.vercel.app`.
   opened/downloaded through the session-gated `/api/files/<id>` (blob URLs never reach the page).
 - **Invoices** — drop a Digital Horizon proposal PDF; it's parsed into a draft that bills the
   proposal's *initial investment* (one-time items + first month of monthly items), you review and
-  edit it, then **Create live invoice** gives a public link (`/i/<id>`) the client opens without a
+  edit it, then **Create live invoice** gives a public link (`digitalhorizon.dev/invoice/<id>`) the client opens without a
   login: view, download a real PDF, and pay by card (Stripe Payment Element in DH branding).
   See *Invoices* below.
 - **Live quotes** — every proposal made on the DH Tools tab also gets a link
@@ -59,8 +59,9 @@ npm run dev     # without BLOB_READ_WRITE_TOKEN it persists to ./.asuka-local-st
 The `digital-horizon` site (its `next.config.mjs` rewrites) forwards these paths to
 `https://asuka-dashboard-jet.vercel.app`, unchanged: `/centraldogma`, `/centraldogma/login`,
 `/centraldogma/api/*`, `/centraldogma/_next/*`, `/centraldogma/icons/*`,
-`/centraldogma/manifest.webmanifest` and `/centraldogma/apple-touch-icon.png`. Nothing else is
-forwarded, so the board must never ask the browser for a URL outside that prefix:
+`/centraldogma/manifest.webmanifest` and `/centraldogma/apple-touch-icon.png`, plus the two pages
+clients open, `/invoice/<id>` and `/quote/<id>`. Nothing else is forwarded, so no page of this app
+may ask the browser for a URL outside the `/centraldogma` prefix:
 
 - `src/lib/mount.ts` holds the prefix (`MOUNT`) and `at()`. **Every URL a board page requests goes
   through `at()`** — `fetch(at("/api/state"))`, `href={at("/api/files/…")}`, form actions, icons.
@@ -77,8 +78,7 @@ forwarded, so the board must never ask the browser for a URL outside that prefix
 
 **Root paths on this project's own host did not move** and must keep working: `/api/sync` (the
 Asuka bot), `/api/stripe/webhook`, `/api/dialpad/inbound`, `/api/stripe/sync` (Vercel Cron),
-`/api/google/callback` (the redirect URI registered with Google), and the client invoices at
-`/i/<id>` with `/api/public/invoices/…`.
+`/api/google/callback` (the redirect URI registered with Google), and `/api/public/invoices/…`.
 
 **The board itself is only used at the public address.** With `BOARD_PUBLIC_ORIGIN` set
 (`https://digitalhorizon.dev` in Production), the board and its login opened on any other host —
@@ -90,9 +90,14 @@ passing the visitor's host along (it arrives as `x-forwarded-host`); the board d
 the address bar. Leave the variable unset for Preview and local runs, where the board is used on its
 own host. Sessions are per host: a login on one is not a login on the other.
 
-- **Invoice links:** set `INVOICE_PUBLIC_ORIGIN=https://asuka-dashboard-jet.vercel.app` (or the
-  branded pay domain). Without it share links use the host the board is opened on, and
-  digitalhorizon.dev does not serve `/i/…`.
+- **Invoice links are `https://digitalhorizon.dev/invoice/<id>`** (`src/lib/invoice/origin.ts`): the
+  site forwards `/invoice/<id>` here like `/quote/<id>`, and `/invoice/<id>` is the same page as
+  `/i/<id>` (a rewrite in `next.config.ts`). The origin is `INVOICE_PUBLIC_ORIGIN`, else
+  `BOARD_PUBLIC_ORIGIN`, else the host the request came in on (local runs, previews); never this
+  project's vercel.app address. `/i/<id>` on this host is the shape of the links sent before the
+  move: with `BOARD_PUBLIC_ORIGIN` set, `proxy.ts` forwards those to the address above, query and
+  all, so an old link (or a bank redirect on its way back to one) still opens its invoice.
+  Everything an invoice page asks for from the browser goes through `at()`, like the board's pages.
 - **Connect Google** works from either host without touching Google Cloud: the consent `state` is
   signed, so the callback on this host accepts a flow started on digitalhorizon.dev (whose state
   cookie it can't see) and sends the browser back there.
@@ -281,7 +286,7 @@ proposal from the row menu.
   against the proposal's stated TOTAL MONTHLY / TOTAL ONE-TIME / INITIAL INVESTMENT — any mismatch
   shows as a warning in the draft. A PDF in another format still becomes a hand-filled draft.
 - **Client details** are filled from Customers (then the CRM) when the proposal's client name matches.
-- **Public link** `/i/<24-char random id>` is outside the login gate (`proxy.ts`), as are
+- **Public link** `/invoice/<24-char random id>` (and `/i/<id>`, the same page) is outside the login gate (`proxy.ts`), as are
   `/api/public/invoices/<id>/{pdf,quote,pay,finalize}`; the id is the credential. Pages send
   `noindex` + `Referrer-Policy: no-referrer`. The public page never exposes storage URLs.
 - **Card fee — two switches, OFF by default.** `INVOICE_CARD_FEE_PERCENT` sets it (max **3%**);
@@ -319,7 +324,7 @@ proposal from the row menu.
   *Set up monthly billing* retry. Renewal charges reach the Customers tab through the normal Stripe
   feed. Refunding or cancelling is done in Stripe (a refund doesn't cancel the subscription).
 - **Branded links:** with `INVOICE_PUBLIC_ORIGIN=https://pay.digitalhorizon.dev`, share links use
-  that host, and `proxy.ts` lets it serve only `/i/…`, `/api/public/…` and icons — every other path
+  that host, and `proxy.ts` lets it serve only `/invoice/…`, `/i/…`, `/quote/…`, `/api/public/…` and icons — every other path
   there redirects to digitalhorizon.dev, so the dashboard never shows on the client-facing domain.
 - **Payments** are recorded only from a PaymentIntent Stripe reports as succeeded: right after
   payment, after 3-D Secure, when the invoice page is reloaded, from *Check Stripe for payment*, and
@@ -395,8 +400,9 @@ Env vars (Vercel → Settings → Environment Variables, then redeploy):
 - `INVOICE_CARD_FEE_CARDS` — `all` = every card pays the fee (debit too); unset = credit cards only.
   See *Card fee* above for the card-network rules.
 - `INVOICE_FROM_EMAIL`, `INVOICE_FROM_PHONE` — optional; default to the contact line on DH proposals
-- `INVOICE_PUBLIC_ORIGIN` — e.g. `https://pay.digitalhorizon.dev` (a CNAME to this project);
-  share links otherwise use the host the board is opened on
+- `INVOICE_PUBLIC_ORIGIN` — where invoice links point: `https://digitalhorizon.dev`, or a dedicated
+  pay domain such as `https://pay.digitalhorizon.dev` (a CNAME to this project). Unset, links use
+  `BOARD_PUBLIC_ORIGIN`, then the host the board is opened on
 - Stripe webhook (existing `/api/stripe/webhook`) should include `charge.succeeded` — it's a
   safety net; payments and subscriptions are recorded without it too.
 - Preview/Development get Stripe **test** keys; only Production has the live ones.

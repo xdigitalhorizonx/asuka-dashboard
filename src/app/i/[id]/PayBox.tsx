@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { loadStripe, type Stripe, type StripeElements, type Appearance } from "@stripe/stripe-js";
 import { DhMark } from "@/components/DhLogo";
 import { cardFeeWording } from "@/lib/invoice/types";
+import { at } from "@/lib/mount";
 import s from "../invoice.module.css";
 
 type Quote = { base: number; fee: number; total: number; feePercent: number; funding: string; brand: string; last4: string; part?: "deposit" | "balance" | "" };
@@ -97,8 +98,12 @@ export function PayBox(props: {
    * after, and a deposit invoice then re-renders this box for the balance (no renewal, no "later").
    */
   const [receipt, setReceipt] = useState<{ total: number; saved: string; later: number } | null>(null);
-  const api = onQuote ? onQuote.apiBase : `/api/public/invoices/${invoiceId}`;
-  const returnPath = onQuote ? `/quote/${onQuote.id}` : `/i/${invoiceId}`;
+  // Under the board's mount: an invoice is opened at digitalhorizon.dev/invoice/<id>, and
+  // that site forwards only /invoice/<id> and the mount here (see lib/mount.ts).
+  const api = onQuote ? onQuote.apiBase : at(`/api/public/invoices/${invoiceId}`);
+  // A bank redirect comes back to the page it left: the quote, or this invoice at whichever
+  // address it was opened (/invoice/<id>, or /i/<id> from a link sent before the move).
+  const returnPath = onQuote ? `/quote/${onQuote.id}` : null;
   const quoteId = onQuote?.id;
 
   const finish = useCallback(
@@ -187,7 +192,7 @@ export function PayBox(props: {
     }
     const { error: ctErr, confirmationToken } = await stripe.createConfirmationToken({
       elements,
-      params: { return_url: `${window.location.origin}${returnPath}` },
+      params: { return_url: `${window.location.origin}${returnPath ?? window.location.pathname}` },
     });
     if (ctErr || !confirmationToken) {
       setError(ctErr?.message || "The card details couldn't be read. Please try again.");

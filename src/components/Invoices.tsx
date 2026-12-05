@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { tint, localToday } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
 import { at } from "@/lib/mount";
+import { invoiceUrl } from "@/lib/invoice/origin";
 import { PULL_EVENT } from "@/lib/store";
 import type { PaymentsStatus } from "@/lib/invoice/payments";
 import type { InvoiceInput } from "@/lib/invoice/store";
@@ -285,7 +286,7 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
   }, []);
 
   const origin = data?.origin || (typeof window !== "undefined" ? window.location.origin : "");
-  const linkFor = (inv: Invoice) => `${origin}/i/${inv.id}`;
+  const linkFor = (inv: Invoice) => invoiceUrl(origin, inv.id);
   const feeDefault = data?.cardFeeDefault ?? 0;
   // Until the list loads, don't clamp: the draft already carries the server's fee (the server validates it).
   const feeMax = data ? data.cardFeeMax : 3;

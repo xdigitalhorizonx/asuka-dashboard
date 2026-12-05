@@ -1,4 +1,5 @@
 import { deleteObjects, listObjects, ObjectExistsError, putObject } from "../blobstore";
+import { configuredInvoiceOrigin, invoiceUrl } from "./origin";
 import { invoicePdfFileName, paymentMethodLabel, renderInvoicePdf } from "./pdf";
 import { seller } from "./seller";
 import { getInvoice, INVOICES_PREFIX } from "./store";
@@ -35,7 +36,7 @@ const markerPath = (invoiceId: string, paymentId: string) => `${INVOICES_PREFIX}
 export function quotePaidMessage(inv: Invoice, payment: InvoicePayment): { subject: string; html: string; text: string } {
   const me = seller();
   const q = inv.quote;
-  const invoiceLink = `${origin(process.env.INVOICE_PUBLIC_ORIGIN, "https://asuka-dashboard-jet.vercel.app")}/i/${inv.id}`;
+  const invoiceLink = invoiceUrl(configuredInvoiceOrigin() || "https://digitalhorizon.dev", inv.id);
   const quoteLink = q ? `${origin(process.env.QUOTE_PUBLIC_ORIGIN, "https://digitalhorizon.dev")}/quote/${q.id}` : "";
   const paidOn = fmtLongDate(localYmd(payment.paidAt));
   const method = paymentMethodLabel(payment);

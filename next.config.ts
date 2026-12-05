@@ -16,9 +16,15 @@ const nextConfig: NextConfig = {
   // would ask digitalhorizon.dev/_next/… — the site's own build, not this one. Next
   // serves the build output at <assetPrefix>/_next/… as well as at /_next/….
   assetPrefix: MOUNT,
+  async rewrites() {
+    // A client's invoice is opened as <site>/invoice/<id> (lib/invoice/origin.ts). Same page
+    // as /i/<id>, the shape of the links sent before the board moved to digitalhorizon.dev.
+    return [{ source: "/invoice/:id", destination: "/i/:id" }];
+  },
   async headers() {
     return [
       { source: "/i/:path*", headers: [...privatePublicHeaders, { key: "X-Frame-Options", value: "DENY" }] },
+      { source: "/invoice/:path*", headers: [...privatePublicHeaders, { key: "X-Frame-Options", value: "DENY" }] },
       // Live quotes: also reached as digitalhorizon.dev/quote/<id>, which forwards here.
       { source: "/quote/:path*", headers: [...privatePublicHeaders, { key: "X-Frame-Options", value: "DENY" }] },
       { source: "/api/public/:path*", headers: privatePublicHeaders },

@@ -254,7 +254,7 @@ await scenario("A · proposal PDF upload → draft → live invoice (UI)", async
   await page.screenshot({ path: path.join(OUT, "A-draft.png"), fullPage: true });
   await page.getByRole("button", { name: "Create live invoice" }).click();
   const link = await page.getByLabel("Invoice link").inputValue({ timeout: 30_000 });
-  const id = link.split("/i/")[1];
+  const id = link.split("/").pop();
   uploaded = await getInvoice(id);
   must(uploaded && uploaded.status === "open", "invoice not created");
   must(/a Stripe subscription on the client/.test(draftText) === uploaded.lines.some((l) => l.recurring), "draft subscription note");

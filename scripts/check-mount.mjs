@@ -107,6 +107,20 @@ if (movedTo) {
   console.log(`      (the callback would send the browser to: ${loc})`);
 }
 
+// ── what clients open: /invoice/<id> and /quote/<id>, wherever the board is reached ──
+for (const [kind, path] of [["invoice", "/invoice/000000000000000000000000"], ["quote", "/quote/000000000000000000000000"]]) {
+  const res = await get(path);
+  const html = await res.text();
+  // The app's own not-found page, not the login and not some other site's 404.
+  check(`client pages: an unknown ${kind} is this app's 404 page`, res.status === 404 && html.includes(`${MOUNT}/_next/`) && !html.includes('type="password"'), `HTTP ${res.status}`);
+  check(`client pages: ${kind} pages are noindex and send no referrer`, (res.headers.get("x-robots-tag") || "").includes("noindex") && /no-referrer/.test(res.headers.get("referrer-policy") || ""), `${res.headers.get("x-robots-tag") || "-"} / ${res.headers.get("referrer-policy") || "-"}`);
+  const outside = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((m) => m[1]).filter((u) => !u.startsWith(`${MOUNT}/`));
+  check(`client pages: the ${kind} page asks for nothing outside the mount`, outside.length === 0, outside.slice(0, 3).join(" "));
+  check(`client pages: the ${kind} page does not link the board's app manifest`, !/rel="manifest"/.test(html));
+}
+const invoicePdf = await get(`${MOUNT}/api/public/invoices/000000000000000000000000/pdf`);
+check("client pages: an invoice PDF is reached through the mount", invoicePdf.status === 404, `HTTP ${invoicePdf.status}`);
+
 // ── signed out, at the root of the project's own host ───────────────────────
 if (!mountOnly) {
   if (!movedTo) {
@@ -122,7 +136,14 @@ if (!mountOnly) {
   check("root: /api/dialpad/inbound reaches the route (not the login)", [400, 401, 403, 503].includes(sms.status), `HTTP ${sms.status}`);
   const cron = await get("/api/stripe/sync");
   check("root: /api/stripe/sync refuses without a session or the cron secret", cron.status === 401, `HTTP ${cron.status}`);
-  const inv = await get("/i/000000000000000000000000");
+  // /i/<id> is the shape of the invoice links sent before the move. With the public address
+  // set it forwards to <public>/invoice/<id>, query and all; without, it is the page itself.
+  if (movedTo) {
+    const old = await get("/i/000000000000000000000000?payment_intent=pi_check");
+    const loc = old.headers.get("location") || "";
+    check("root: an old /i/<id> invoice link forwards to the public address", old.status === 307 && loc === `${movedTo}/invoice/000000000000000000000000?payment_intent=pi_check`, `HTTP ${old.status} ${loc}`);
+  }
+  const inv = await get(movedTo ? "/invoice/000000000000000000000000" : "/i/000000000000000000000000");
   const invHtml = await inv.text();
   check("root: an unknown invoice is a 404 page, not the login", inv.status === 404 && !invHtml.includes('type="password"'), `HTTP ${inv.status}`);
   const invAssets = [...invHtml.matchAll(/(?:src|href)="(\/[^"]*_next\/[^"]+)"/g)].map((m) => m[1]).slice(0, 8);

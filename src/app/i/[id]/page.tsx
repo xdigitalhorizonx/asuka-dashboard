@@ -24,6 +24,7 @@ import {
   savesCard,
   type Invoice,
 } from "@/lib/invoice/types";
+import { at } from "@/lib/mount";
 import { PayBox } from "./PayBox";
 import s from "../invoice.module.css";
 
@@ -77,7 +78,9 @@ export default async function InvoicePage({ params }: Props) {
   // Today's payment: the balance, or a deposit invoice's deposit until it's in.
   const feeCard = cardFee(inv.dueNow, feePct);
   const dueText = inv.dueDate ? `Due ${fmtLongDate(inv.dueDate)}` : "Due on receipt";
-  const pdfHref = `/api/public/invoices/${inv.id}/pdf`;
+  // Under the board's mount, like everything this page asks for from the browser: clients
+  // open it at digitalhorizon.dev/invoice/<id>, which forwards only that path and the mount.
+  const pdfHref = at(`/api/public/invoices/${inv.id}/pdf`);
   const depositOwed = open && !!inv.deposit && !inv.deposit.paidAt;
   const depositIn = open && !!inv.deposit?.paidAt;
   // The renewal date is fixed here (Digital Horizon's calendar), not in the browser: the pay box
