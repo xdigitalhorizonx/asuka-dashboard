@@ -102,6 +102,27 @@ export function Bank({ ctx }: { ctx: Ctx }) {
                 Refresh from bank
               </button>
             )}
+            {snap.links.length > 0 && (
+              <label className={`btn${busy ? " is-disabled" : ""}`} title="Add older history from a CSV downloaded from your credit union's website">
+                Import CSV
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  hidden
+                  disabled={busy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    void run(async () => {
+                      const r = await act<{ rows: number; imported: number; alreadyHad: number; account: string; netCents: number; csvEndCents: number | null; startCents: number | null }>("import_csv", { csv: await f.text() });
+                      const check = r.csvEndCents !== null ? ` History for ${r.account} now adds up to ${usd(r.netCents)}; the file's last balance is ${usd(r.csvEndCents)}${r.netCents === r.csvEndCents && r.startCents === 0 ? " — an exact match, so no opening balance is needed." : "."}` : "";
+                      say(`Read ${r.rows} lines: added ${r.imported}, ${r.alreadyHad} were already here.${check}`);
+                    });
+                  }}
+                />
+              </label>
+            )}
           </div>
         </div>
         {!snap.stripe.configured && <p className="ac-note">Stripe isn&apos;t connected to this board, so a bank can&apos;t be linked here.</p>}

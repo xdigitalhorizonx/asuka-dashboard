@@ -6,6 +6,7 @@ import {
   addRule,
   DuplicateEntryError,
   getHolder,
+  isFlipped,
   listBankLinks,
   listBankTxns,
   listBankTxnsRaw,
@@ -341,4 +342,148 @@ export async function bankBalance(
   }
   balCache.set(link.fcAccountId, { at: Date.now(), v });
   return v;
+}
+
+/* ───────── CSV history import (older than the bank feed reaches) ───────── */
+
+/** Split one CSV document into rows of cells (handles quoted cells, doubled quotes and CRLF). */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let q = false;
+  const s = text.replace(/^\uFEFF/, "");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === '"') {
+        if (s[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else q = false;
+      } else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && s[i + 1] === "\n") i++;
+      row.push(cell);
+      cell = "";
+      if (row.some((x) => x.trim())) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some((x) => x.trim())) rows.push(row);
+  return rows;
+}
+
+function moneyCents(s: string): number {
+  const t = s.replace(/[$,\s]/g, "");
+  if (!t) return 0;
+  if (!/^-?\d*\.?\d+$/.test(t)) throw new Error(`"${s}" isn't an amount.`);
+  return Math.round(parseFloat(t) * 100);
+}
+
+function csvDate(s: string): string {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s.trim());
+  if (!m) throw new Error(`"${s}" isn't a date (expected M/D/YYYY).`);
+  return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+}
+
+const dayNum = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / 86_400_000);
+
+export interface CsvResult {
+  rows: number;
+  imported: number;
+  alreadyHad: number;
+  account: string;
+  /** Net of every line we now hold for this account, in cents. */
+  netCents: number;
+  /** Balance the CSV shows after its newest row, in cents (null if the file has no Balance column). */
+  csvEndCents: number | null;
+  /** Balance implied just before the CSV's oldest row, in cents. */
+  startCents: number | null;
+}
+
+/**
+ * Import a credit-union "Account History" CSV (Account Number, Post Date, Description, Debit, Credit,
+ * Status, Balance). Lines the bank feed already has (same amount, dates within 4 days) are skipped, so
+ * importing the same file twice — or a file that overlaps the feed — never double counts.
+ */
+export async function importCsv(text: string): Promise<CsvResult> {
+  const rows = parseCsv(text);
+  if (rows.length < 2) throw new Error("That file has no rows.");
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  const col = (n: string) => head.indexOf(n);
+  const ci = { acct: col("account number"), date: col("post date"), desc: col("description"), debit: col("debit"), credit: col("credit"), status: col("status"), bal: col("balance") };
+  if (ci.date < 0 || ci.desc < 0 || ci.debit < 0 || ci.credit < 0) {
+    throw new Error("This doesn't look like an account-history file (needs Post Date, Description, Debit and Credit columns).");
+  }
+
+  const links = await listBankLinks();
+  const acctNo = rows[1][ci.acct] ?? "";
+  const matches = ci.acct >= 0 ? links.filter((l) => l.last4 && acctNo.replace(/\D/g, "").endsWith(l.last4)) : [];
+  const link = matches.length === 1 ? matches[0] : links.length === 1 && ci.acct < 0 ? links[0] : null;
+  if (!link) throw new Error(`Couldn't tell which linked bank account ${acctNo ? `"${acctNo}"` : "this file"} belongs to.`);
+  if (!link.directionConfirmed) throw new Error("First confirm that money in and out reads the right way round for this account (Bank tab).");
+  const flip = await isFlipped(link.fcAccountId);
+
+  type Row = { date: string; description: string; cents: number; shown: number; bal: number | null; n: number };
+  const parsed: Row[] = [];
+  const seen = new Map<string, number>();
+  for (const r of rows.slice(1)) {
+    if (ci.status >= 0 && r[ci.status].trim() && !/^posted$/i.test(r[ci.status].trim())) continue; // pending lines aren't history yet
+    const date = csvDate(r[ci.date]);
+    const description = r[ci.desc].replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+    const asShown = moneyCents(r[ci.credit]) - moneyCents(r[ci.debit]); // money in positive
+    const cents = flip ? -asShown : asShown; // stored the way the bank feed stores it
+    const key = `${date}|${cents}|${description}`;
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    parsed.push({ date, description, cents, shown: asShown, bal: ci.bal >= 0 && r[ci.bal].trim() ? moneyCents(r[ci.bal]) : null, n });
+  }
+  if (!parsed.length) throw new Error("No posted lines found in that file.");
+
+  // Lines we already hold (from the bank feed or an earlier import of this file).
+  const raw = (await listBankTxnsRaw()).filter((t) => t.fcAccountId === link.fcAccountId && t.status !== "void");
+  const free = raw.map((t) => ({ cents: t.cents, day: dayNum(t.date), exact: t.date }));
+  const fresh: BankTxn[] = [];
+  let had = 0;
+  const now = nowIso();
+  // Oldest first, so an exact-date match is preferred over a nearby one.
+  for (const p of [...parsed].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
+    const d = dayNum(p.date);
+    let best = -1;
+    for (let i = 0; i < free.length; i++) {
+      if (free[i].cents !== p.cents) continue;
+      const gap = Math.abs(free[i].day - d);
+      if (gap > 4) continue;
+      if (best < 0 || gap < Math.abs(free[best].day - d)) best = i;
+    }
+    if (best >= 0) {
+      free.splice(best, 1);
+      had++;
+      continue;
+    }
+    const id = `csv_${link.last4}_${p.date.replace(/-/g, "")}_${p.cents}_${p.n}`;
+    fresh.push({ id, fcAccountId: link.fcAccountId, date: p.date, description: p.description, cents: p.cents, status: "posted", importedAt: now });
+  }
+  if (fresh.length) await saveBankTxns(fresh);
+
+  // Net of everything held, in money-in-positive terms.
+  const net = [...raw, ...fresh].reduce((sum, t) => sum + (flip ? -t.cents : t.cents), 0);
+  const newestFirst = parsed[0].date >= parsed[parsed.length - 1].date;
+  const newestRow = newestFirst ? parsed[0] : parsed[parsed.length - 1];
+  const oldestRow = newestFirst ? parsed[parsed.length - 1] : parsed[0];
+  return {
+    rows: parsed.length,
+    imported: fresh.length,
+    alreadyHad: had,
+    account: `${link.name} ••${link.last4}`,
+    netCents: net,
+    csvEndCents: newestRow.bal,
+    startCents: oldestRow.bal !== null ? oldestRow.bal - oldestRow.shown : null,
+  };
 }

@@ -260,4 +260,30 @@ await check("direction flip: negates lines, and can't change once lines are book
   await assert.rejects(() => S.setDirection("fca_flip", false), /already booked/);
 });
 
+await check("csv history import: dedupes against the feed, idempotent, balances to the file", async () => {
+  await S.saveBankLink({ fcAccountId: "fca_csv", institution: "Test CU", name: "Business", last4: "0000", ledger: "1000", linkedAt: new Date().toISOString(), livemode: false });
+  await S.setDirection("fca_csv", false);
+  // the feed already has the newest line, dated a day earlier than the bank's post date
+  await S.saveBankTxns([{ id: "fctxn_csv1", fcAccountId: "fca_csv", date: "2026-12-07", description: "COFFEE", cents: -450, status: "posted", importedAt: new Date().toISOString() }]);
+  const csv = [
+    "Account Number,Post Date,Check,Description,Debit,Credit,Status,Balance",
+    '"ND - 5781366-0000",12/8/2026,,"COFFEE   SHOP &amp; CO",4.50,,Posted,1095.50',
+    '"ND - 5781366-0000",12/2/2026,,"Foreign Transaction Fee",.59,,Posted,1100.00',
+    '"ND - 5781366-0000",5/8/2026,,"Deposit",,1100.59,Posted,1100.59',
+  ].join("\r\n");
+  const r1 = await B.importCsv(csv);
+  assert.equal(r1.imported, 2);
+  assert.equal(r1.alreadyHad, 1);
+  assert.equal(r1.startCents, 0);
+  assert.equal(r1.netCents, 109550);
+  assert.equal(r1.csvEndCents, 109550);
+  const r2 = await B.importCsv(csv);
+  assert.equal(r2.imported, 0, "importing the same file again adds nothing");
+  assert.equal(r2.alreadyHad, 3);
+  const t = (await S.listBankTxns()).filter((x) => x.fcAccountId === "fca_csv");
+  assert.equal(t.length, 3);
+  assert.ok(t.some((x) => x.cents === -59 && x.description === "Foreign Transaction Fee"));
+  await assert.rejects(() => B.importCsv("Foo,Bar\n1,2"), /account-history/);
+});
+
 console.log(`\n${passed} checks passed${process.exitCode ? " — WITH FAILURES" : ""}`);

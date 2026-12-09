@@ -188,6 +188,11 @@ export async function setDirection(fcAccountId: string, flip: boolean): Promise<
   await putObject(`${BANK}dir-${fcAccountId}-${Date.now()}.json`, JSON.stringify({ fcAccountId, flip, at: nowIso() } satisfies DirectionRecord), jsonType);
 }
 
+/** True when this account's stored signs are the opposite of ours (decided at the direction check). */
+export async function isFlipped(fcAccountId: string): Promise<boolean> {
+  return (await directions()).get(fcAccountId)?.flip === true;
+}
+
 export async function listBankLinks(): Promise<BankLink[]> {
   const [links, dirs] = await Promise.all([readAll<BankLink>(BANK + "link-"), directions()]);
   return links.map((l) => ({ ...l, directionConfirmed: dirs.has(l.fcAccountId) })).sort((a, b) => (a.linkedAt < b.linkedAt ? -1 : 1));

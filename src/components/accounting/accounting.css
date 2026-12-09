@@ -121,3 +121,6 @@
 .ac-all { grid-template-columns: 100px minmax(0, 1fr) 110px 90px; }
 .ac-all .ac-cat { color: var(--color-muted, #6b6475); font-size: 13px; }
 @media (max-width: 640px) { .ac-all { grid-template-columns: minmax(0, 1fr) auto; } .ac-all .ac-cat { grid-column: 1 / -1; } }
+
+.btn.is-disabled { opacity: .5; pointer-events: none; }
+label.btn { cursor: pointer; display: inline-flex; align-items: center; }

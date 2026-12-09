@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { listInvoices } from "@/lib/invoice/store";
 import { toCents } from "@/lib/invoice/types";
-import { applyRules, bankBalance, categorizeTxn, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
+import { applyRules, bankBalance, categorizeTxn, importCsv, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
 import { EntryError } from "@/lib/accounting/ledger";
 import {
   addAccount,
@@ -128,6 +128,9 @@ export async function POST(req: Request) {
         return NextResponse.json(await applyRules(), { headers: NO_STORE });
       case "bank_refresh":
         return NextResponse.json(await importTransactions({ refresh: true }), { headers: NO_STORE });
+      case "import_csv":
+        if (typeof b.csv !== "string" || b.csv.length > 2_000_000) throw new Error("Send the CSV file's text (under 2 MB).");
+        return NextResponse.json(await importCsv(b.csv), { headers: NO_STORE });
       case "confirm_direction":
         await setDirection(String(b.fcAccountId ?? ""), b.flip === true);
         return NextResponse.json({ ok: true }, { headers: NO_STORE });
