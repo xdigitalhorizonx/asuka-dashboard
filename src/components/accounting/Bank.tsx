@@ -9,7 +9,7 @@ import type { Account, BankTxn } from "@/lib/accounting/types";
 import type { Ctx } from "./Accounting";
 import { act, fmtDate, parseCents, post, usd } from "./shared";
 
-type View = "review" | "booked" | "pending";
+type View = "review" | "booked" | "pending" | "all";
 
 const TYPE_ORDER: Account["type"][] = ["expense", "income", "asset", "liability", "equity"];
 const TYPE_LABEL: Record<Account["type"], string> = { expense: "Expenses", income: "Income", asset: "Assets", liability: "Liabilities", equity: "Equity / owners" };
@@ -34,8 +34,11 @@ export function Bank({ ctx }: { ctx: Ctx }) {
   const { snap, run, busy, say } = ctx;
   const [view, setView] = useState<View>("review");
   const [q, setQ] = useState("");
+  const [allLimit, setAllLimit] = useState(200);
   const [linking, setLinking] = useState(false);
-  const states = useMemo(() => txnStates(snap.txns, snap.entries), [snap.txns, snap.entries]);
+  const linked = useMemo(() => new Set(snap.links.map((l) => l.fcAccountId)), [snap.links]);
+  // Lines from an account that has been unlinked are kept on file but never shown or booked.
+  const states = useMemo(() => txnStates(snap.txns.filter((t) => linked.has(t.fcAccountId)), snap.entries), [snap.txns, snap.entries, linked]);
   const entryById = useMemo(() => new Map(snap.entries.map((e) => [e.id, e])), [snap.entries]);
   const sums = useMemo(() => sumByAccount(snap.entries, "accrual", null, "9999-12-31"), [snap.entries]);
   const checking = snap.accounts.find((a) => a.code === "1000")!;
@@ -45,10 +48,11 @@ export function Bank({ ctx }: { ctx: Ctx }) {
     review: states.filter((s) => !s.entryId && s.txn.status === "posted").length,
     booked: states.filter((s) => s.entryId).length,
     pending: states.filter((s) => !s.entryId && s.txn.status !== "posted").length,
+    all: states.length,
   };
   const needle = q.trim().toLowerCase();
   const shown = states
-    .filter((s) => (view === "review" ? !s.entryId && s.txn.status === "posted" : view === "booked" ? !!s.entryId : !s.entryId && s.txn.status !== "posted"))
+    .filter((s) => (view === "all" ? true : view === "review" ? !s.entryId && s.txn.status === "posted" : view === "booked" ? !!s.entryId : !s.entryId && s.txn.status !== "posted"))
     .filter((s) => !needle || s.txn.description.toLowerCase().includes(needle) || usd(s.txn.cents).includes(needle));
 
   async function connect() {
@@ -154,9 +158,9 @@ export function Bank({ ctx }: { ctx: Ctx }) {
         <div className="card ac-pad">
           <div className="ac-row-between">
             <div className="ac-tabs" role="tablist">
-              {(["review", "booked", "pending"] as View[]).map((v) => (
+              {(["review", "booked", "pending", "all"] as View[]).map((v) => (
                 <button key={v} role="tab" aria-selected={view === v} className="ac-tab" onClick={() => setView(v)}>
-                  {v === "review" ? "To review" : v === "booked" ? "Booked" : "Pending"} <span className="ac-count">{counts[v]}</span>
+                  {v === "review" ? "To review" : v === "booked" ? "Booked" : v === "pending" ? "Pending" : "All"} <span className="ac-count">{counts[v]}</span>
                 </button>
               ))}
             </div>
@@ -165,6 +169,22 @@ export function Bank({ ctx }: { ctx: Ctx }) {
 
           {shown.length === 0 ? (
             <p className="ac-empty">{view === "review" ? (snap.txns.length ? "Nothing left to review. 🎉" : "No transactions imported yet — press Refresh from bank.") : "Nothing here."}</p>
+          ) : view === "all" ? (
+            <div className="ac-txns">
+              {shown.slice(0, allLimit).map((s) => (
+                <div key={s.txn.id} className="ac-txn ac-all">
+                  <span className="ac-date">{fmtDate(s.txn.date)}</span>
+                  <span className="ac-desc" title={s.txn.description}>{s.txn.description}</span>
+                  <span className={`ac-amt ${s.txn.cents < 0 ? "out" : "in"}`}>{usd(s.txn.cents)}</span>
+                  <span className="ac-cat">{s.entryId ? "Booked" : s.txn.status === "posted" ? "To review" : "Pending"}</span>
+                </div>
+              ))}
+              <p className="ac-note">
+                {shown.length} transaction{shown.length === 1 ? "" : "s"}
+                {shown.length ? `, ${fmtDate(shown[shown.length - 1].txn.date)} to ${fmtDate(shown[0].txn.date)}` : ""}.{" "}
+                {shown.length > allLimit && <button className="btn btn-ghost" onClick={() => setAllLimit((n) => n + 200)}>Show 200 more</button>}
+              </p>
+            </div>
           ) : (
             <div className="ac-txns">
               {shown.slice(0, 200).map((s) =>

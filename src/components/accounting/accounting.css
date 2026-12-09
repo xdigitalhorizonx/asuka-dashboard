@@ -117,3 +117,7 @@
 .ac-amt.out { color: var(--color-danger); }
 .ac-sample { display: grid; gap: 2px; font-size: 14px; }
 .ac-sample-row { display: grid; grid-template-columns: 100px minmax(0, 1fr) 110px; gap: 8px; align-items: center; }
+
+.ac-all { grid-template-columns: 100px minmax(0, 1fr) 110px 90px; }
+.ac-all .ac-cat { color: var(--color-muted, #6b6475); font-size: 13px; }
+@media (max-width: 640px) { .ac-all { grid-template-columns: minmax(0, 1fr) auto; } .ac-all .ac-cat { grid-column: 1 / -1; } }
