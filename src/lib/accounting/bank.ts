@@ -439,7 +439,7 @@ export async function importCsv(text: string): Promise<CsvResult> {
     const description = r[ci.desc].replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
     const asShown = moneyCents(r[ci.credit]) - moneyCents(r[ci.debit]); // money in positive
     const cents = flip ? -asShown : asShown; // stored the way the bank feed stores it
-    const key = `${date}|${cents}|${description}`;
+    const key = `${date}|${cents}`; // two different lines can share a day and amount, so number them by that
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
     parsed.push({ date, description, cents, shown: asShown, bal: ci.bal >= 0 && r[ci.bal].trim() ? moneyCents(r[ci.bal]) : null, n });

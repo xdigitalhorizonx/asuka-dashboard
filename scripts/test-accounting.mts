@@ -277,11 +277,17 @@ await check("csv history import: dedupes against the feed, idempotent, balances 
   assert.equal(r1.startCents, 0);
   assert.equal(r1.netCents, 109550);
   assert.equal(r1.csvEndCents, 109550);
+  // two different lines, same day and amount, must both survive (and a re-import must not add them again)
+  const extra = ['"ND - 5781366-0000",12/3/2026,,"VERCEL INC",20.00,,Posted,1075.50', '"ND - 5781366-0000",12/3/2026,,"REPLICATE",20.00,,Posted,1095.50'];
+  const csv2 = [csv, ...extra].join(String.fromCharCode(13, 10));
+  const rTwo = await B.importCsv(csv2);
+  assert.equal(rTwo.imported, 2, "same day + same amount, different description: both are kept");
+  assert.equal((await B.importCsv(csv2)).imported, 0);
   const r2 = await B.importCsv(csv);
   assert.equal(r2.imported, 0, "importing the same file again adds nothing");
   assert.equal(r2.alreadyHad, 3);
   const t = (await S.listBankTxns()).filter((x) => x.fcAccountId === "fca_csv");
-  assert.equal(t.length, 3);
+  assert.equal(t.length, 5);
   assert.ok(t.some((x) => x.cents === -59 && x.description === "Foreign Transaction Fee"));
   await assert.rejects(() => B.importCsv("Foo,Bar\n1,2"), /account-history/);
 });
