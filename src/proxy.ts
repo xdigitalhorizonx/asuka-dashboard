@@ -142,8 +142,9 @@ export async function proxy(req: NextRequest) {
   if (await verifySession(req.cookies.get(SESSION_COOKIE)?.value)) return pass();
 
   if (pathname.startsWith("/api/")) {
-    if (bearerMatchesSync(req)) return pass();
-    if (pathname === "/api/stripe/sync" && bearerMatchesCron(req)) return pass();
+    // The bot's sync bearer must never reach the books; only a session or the daily cron may.
+    if (!pathname.startsWith("/api/accounting") && bearerMatchesSync(req)) return pass();
+    if ((pathname === "/api/stripe/sync" || pathname === "/api/accounting/sync") && bearerMatchesCron(req)) return pass();
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 

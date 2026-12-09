@@ -13,9 +13,10 @@ import { Customers, money } from "./Customers";
 import { Invoices } from "./Invoices";
 import { DhTools } from "./DhTools";
 import { TokenDrop } from "./TokenDrop";
+import { Accounting } from "./accounting/Accounting";
 import { Notes } from "./Notes";
 
-type Tab = "overview" | "reminders" | "calendar" | "notes" | "files" | "crm" | "invoices" | "customers" | "tools" | "tokendrop";
+type Tab = "overview" | "reminders" | "calendar" | "notes" | "files" | "crm" | "invoices" | "customers" | "tools" | "tokendrop" | "accounting";
 type Store = ReturnType<typeof useAsukaStore>;
 
 /** Every section owns a pastel hue: the dock glyph, its active state and the matching overview tile use it. */
@@ -30,6 +31,7 @@ const NAV: { id: Tab; label: string; hue: string }[] = [
   { id: "customers", label: "Customers", hue: "var(--color-mint)" },
   { id: "tools", label: "DH Tools", hue: "var(--color-blue)" },
   { id: "tokendrop", label: "Token Drop", hue: "var(--color-peach)" },
+  { id: "accounting", label: "Accounting", hue: "var(--color-violet)" },
 ];
 
 function subscribeHash(cb: () => void) {
@@ -192,7 +194,7 @@ export default function Dashboard({ lockable = false }: { lockable?: boolean }) 
             <p style={{ color: "var(--color-muted)", margin: 0 }}>Loading Central Dogma…</p>
           ) : (
             <>
-              {tab !== "customers" && tab !== "invoices" && tab !== "tokendrop" && (
+              {tab !== "customers" && tab !== "invoices" && tab !== "tokendrop" && tab !== "accounting" && (
                 <div className="page-head">
                   <h1 className="page-title">{title}</h1>
                 </div>
@@ -220,6 +222,8 @@ export default function Dashboard({ lockable = false }: { lockable?: boolean }) 
                 <Invoices customers={store.customers} leads={store.leads} />
               ) : tab === "tokendrop" ? (
                 <TokenDrop />
+              ) : tab === "accounting" ? (
+                <Accounting />
               ) : tab === "tools" ? null : (
                 <Crm store={store} />
               )}

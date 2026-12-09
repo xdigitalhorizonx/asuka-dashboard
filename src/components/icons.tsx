@@ -22,7 +22,8 @@ export type IconName =
   | "customers"
   | "invoices"
   | "tools"
-  | "tokendrop";
+  | "tokendrop"
+  | "accounting";
 
 export const ICON_NAMES: IconName[] = [
   "overview",
@@ -35,6 +36,7 @@ export const ICON_NAMES: IconName[] = [
   "invoices",
   "tools",
   "tokendrop",
+  "accounting",
 ];
 
 const PRIMARY = "var(--color-primary)";
@@ -156,6 +158,15 @@ const GLYPHS: Record<IconName, ReactNode> = {
     <>
       <path d="M12 3.5c-2.8 3.6-5.8 6.7-5.8 10.4a5.8 5.8 0 0 0 11.6 0c0-3.7-3-6.8-5.8-10.4Z" fill={PRIMARY} fillOpacity={GLASS} />
       <circle cx="12" cy="14" r="2.3" stroke={LIGHT} />
+    </>
+  ),
+
+  // Ledger: a filled book with a spine line and two balanced columns of entries.
+  accounting: (
+    <>
+      <rect x="4" y="3.5" width="16" height="17" rx="2.5" fill={PRIMARY} fillOpacity={GLASS} />
+      <path d="M8 3.5v17" />
+      <path d="M11.5 8.5h5M11.5 12h5M11.5 15.5h3" stroke={LIGHT} />
     </>
   ),
 };

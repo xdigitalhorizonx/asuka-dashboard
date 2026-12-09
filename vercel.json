@@ -3,6 +3,10 @@
     {
       "path": "/api/stripe/sync",
       "schedule": "15 9 * * *"
+    },
+    {
+      "path": "/api/accounting/sync",
+      "schedule": "30 9 * * *"
     }
   ]
 }
