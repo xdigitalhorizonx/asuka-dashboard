@@ -6,6 +6,7 @@ import { haptic } from "@/lib/haptics";
 import { arAging, natural, profitLoss, sumByAccount, trialBalance } from "@/lib/accounting/ledger";
 import { txnStates } from "@/lib/accounting/txn-state";
 import { post, load, usd, type Snapshot, ApiError } from "./shared";
+import { Tooltips } from "./Tooltips";
 import { Bank } from "./Bank";
 import { Journal } from "./Journal";
 import { Reports } from "./Reports";
@@ -127,13 +128,14 @@ export function Accounting() {
   const ctx: Ctx = { snap, today, run, busy, say };
   return (
     <div className="ac">
+      <Tooltips />
       <div className="ac-head">
         <h1 className="page-title">Accounting</h1>
         <div className="ac-head-r">
-          <span className="ac-pill" title="Which Stripe account the card data comes from">
+          <span className="ac-pill" data-tip={snap.stripe.mode === "live" ? "Connected to your live Stripe account: real money." : snap.stripe.mode === "test" ? "Connected to Stripe's test mode: practice data, not real money." : "Which Stripe account the card data comes from."}>
             Stripe: {snap.stripe.configured ? snap.stripe.mode : "not connected"}
           </span>
-          <button className="btn" disabled={syncing} onClick={() => { haptic("tap"); void sync(); }} title="Book new invoices, payments, Stripe fees and bank lines">
+          <button className="btn" disabled={syncing} onClick={() => { haptic("tap"); void sync(); }}>
             {syncing ? "Syncing…" : "Sync now"}
           </button>
         </div>
@@ -216,7 +218,7 @@ function Overview({ ctx, go, sync, syncing }: { ctx: Ctx; go: (s: Sub) => void; 
       )}
 
       <div className="tiles ac-wide">
-        <Tile label="Cash in books" value={usd(cash)} note={linked.length ? `Bank says ${usd(bankBal)}${bankBal === cash ? " — matches" : ` (${usd(bankBal - cash)} off)`}` : "No bank linked yet"} warn={linked.length > 0 && bankBal !== cash} />
+        <Tile tip="What the books say is in your bank account. The note underneath compares it with the bank's own balance when you've checked it." label="Cash in books" value={usd(cash)} note={linked.length ? `Bank says ${usd(bankBal)}${bankBal === cash ? " — matches" : ` (${usd(bankBal - cash)} off)`}` : "No bank linked yet"} warn={linked.length > 0 && bankBal !== cash} />
         <Tile label="Owed to you (A/R)" value={usd(ar)} note={`${snap.invoices.filter((i) => i.balanceCents > 0).length} open invoice${snap.invoices.filter((i) => i.balanceCents > 0).length === 1 ? "" : "s"}`} />
         <Tile label="Income this month" value={usd(mtd.totalIncome)} note={`Expenses ${usd(mtd.totalExpenses)}`} />
         <Tile label="Net this month" value={usd(mtd.netIncome)} note={`Year to date ${usd(ytd.netIncome)}`} bad={mtd.netIncome < 0} />
@@ -226,28 +228,28 @@ function Overview({ ctx, go, sync, syncing }: { ctx: Ctx; go: (s: Sub) => void; 
         <h2 className="card-title">Needs attention</h2>
         <ul className="ac-list">
           <li>
-            <span>{todo ? `${todo} bank line${todo === 1 ? "" : "s"} to review` : snap.links.length ? "Every bank line is booked" : "No bank account linked"}</span>
+            <span data-tip="Bank lines you haven't put in a category yet. Booking them keeps the books and the bank in step.">{todo ? `${todo} bank line${todo === 1 ? "" : "s"} to review` : snap.links.length ? "Every bank line is booked" : "No bank account linked"}</span>
             <button className="btn" onClick={() => go("bank")}>{snap.links.length ? "Review" : "Connect"}</button>
           </li>
           <li>
-            <span>{tb.debit === tb.credit ? `Books balance (debits = credits = ${usd(tb.debit)})` : `Out of balance by ${usd(tb.debit - tb.credit)}`}</span>
+            <span data-tip="Every entry has equal debits and credits. If this is red, something was entered wrongly.">{tb.debit === tb.credit ? `Books balance (debits = credits = ${usd(tb.debit)})` : `Out of balance by ${usd(tb.debit - tb.credit)}`}</span>
             <span className={`ac-dot ${tb.debit === tb.credit ? "ok" : "bad"}`} aria-hidden />
           </li>
           <li>
-            <span>{arBooks === ar ? `Receivables match your open invoices (${usd(ar)})` : `Receivables in the books (${usd(arBooks)}) differ from open invoices (${usd(ar)}) by ${usd(arBooks - ar)} — press Sync now, or check for an unbooked payment`}</span>
+            <span data-tip="Compares what the books say customers owe with the open invoices on your Invoices tab. They should agree.">{arBooks === ar ? `Receivables match your open invoices (${usd(ar)})` : `Receivables in the books (${usd(arBooks)}) differ from open invoices (${usd(ar)}) by ${usd(arBooks - ar)} — press Sync now, or check for an unbooked payment`}</span>
             <span className={`ac-dot ${arBooks === ar ? "ok" : "bad"}`} aria-hidden />
           </li>
           {Math.abs(clearing) > 0 && (
             <li>
-              <span>Stripe clearing holds {usd(clearing)} (card money not yet paid out to the bank)</span>
+              <span data-tip="Card payments Stripe has collected but not yet paid out. Booking the bank's Stripe deposit moves it to checking.">Stripe clearing holds {usd(clearing)} (card money not yet paid out to the bank)</span>
             </li>
           )}
           <li>
-            <span>{snap.lockedThrough ? `Books closed through ${snap.lockedThrough}` : "No period closed yet"}</span>
+            <span data-tip="A closed period is locked so earlier months can't change by accident.">{snap.lockedThrough ? `Books closed through ${snap.lockedThrough}` : "No period closed yet"}</span>
             <button className="btn" onClick={() => go("chart")}>Close period</button>
           </li>
           <li>
-            <span>Re-check all Stripe history (slow; usually not needed)</span>
+            <span data-tip="Normal syncs only look at the last 60 days of Stripe. This re-reads everything.">Re-check all Stripe history (slow; usually not needed)</span>
             <button className="btn" disabled={syncing} onClick={sync}>Full re-sync</button>
           </li>
         </ul>
@@ -266,16 +268,16 @@ function Overview({ ctx, go, sync, syncing }: { ctx: Ctx; go: (s: Sub) => void; 
             </div>
           ))}
         </div>
-        <div className="ac-legend"><span><i className="inc" />Income</span><span><i className="exp" />Expenses</span></div>
+        <div className="ac-legend"><span data-tip="Money earned from customers."><i className="inc" />Income</span><span data-tip="Money spent running the business."><i className="exp" />Expenses</span></div>
       </div>
     </div>
   );
 }
 
-function Tile({ label, value, note, warn, bad }: { label: string; value: string; note?: string; warn?: boolean; bad?: boolean }) {
+function Tile({ label, value, note, warn, bad, tip }: { label: string; value: string; note?: string; warn?: boolean; bad?: boolean; tip?: string }) {
   return (
     <div className="card ac-pad">
-      <div className="label">{label}</div>
+      <div className="label" data-tip={tip}>{label}</div>
       <div className="total" style={bad ? { color: "var(--color-danger)" } : undefined}>{value}</div>
       {note && <div className="ac-note" style={warn ? { color: "var(--color-amber)" } : undefined}>{note}</div>}
     </div>

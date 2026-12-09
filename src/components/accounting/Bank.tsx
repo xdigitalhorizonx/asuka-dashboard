@@ -17,7 +17,7 @@ const TYPE_LABEL: Record<Account["type"], string> = { expense: "Expenses", incom
 export function AccountSelect({ accounts, value, onChange, moneyIn, label }: { accounts: Account[]; value: string; onChange: (v: string) => void; moneyIn?: boolean; label: string }) {
   const order = moneyIn === undefined ? TYPE_ORDER : moneyIn ? (["income", "asset", "equity", "liability", "expense"] as Account["type"][]) : TYPE_ORDER;
   return (
-    <select className="input ac-select" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+    <select className="input ac-select" data-tip="Pick the category this money belongs to. The Accounts tab explains each one." aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">Choose account…</option>
       {order.map((t) => (
         <optgroup key={t} label={TYPE_LABEL[t]}>
@@ -103,7 +103,7 @@ export function Bank({ ctx }: { ctx: Ctx }) {
               </button>
             )}
             {snap.links.length > 0 && (
-              <label className={`btn${busy ? " is-disabled" : ""}`} title="Add older history from a CSV downloaded from your credit union's website">
+              <label className={`btn${busy ? " is-disabled" : ""}`}>
                 Import CSV
                 <input
                   type="file"
@@ -135,19 +135,18 @@ export function Bank({ ctx }: { ctx: Ctx }) {
         {snap.links.map((l) => (
           <div key={l.fcAccountId} className="ac-link">
             <div>
-              <div className="ac-strong">{l.institution} · {l.name}{l.last4 ? ` ••${l.last4}` : ""}</div>
-              <div className="ac-note">
+              <div className="ac-strong" data-tip="A bank account linked through Stripe. The last four digits identify it.">{l.institution} · {l.name}{l.last4 ? ` ••${l.last4}` : ""}</div>
+              <div className="ac-note" data-tip="Live means real bank data. 'Books to' is the books account this bank account feeds. The balance is the last one you checked, with its date.">
                 {l.livemode ? "Live" : "Test"} · books to {l.ledger} · {l.balance ? `bank balance ${usd(l.balance.cents)} as of ${fmtDate(l.balance.asOf.slice(0, 10))}` : "bank balance not checked yet"}
               </div>
             </div>
             <div className="ac-recon">
               {l.balance ? (
-                l.balance.cents === ledgerCash ? <span className="ac-ok">Books match the bank ✓</span> : <span className="ac-warn">Books {usd(ledgerCash)} · bank {usd(l.balance.cents)} · difference {usd(l.balance.cents - ledgerCash)}</span>
+                l.balance.cents === ledgerCash ? <span className="ac-ok" data-tip="The books and the bank agree on the balance.">Books match the bank ✓</span> : <span className="ac-warn" data-tip="The books and the bank disagree. Usually some bank lines still need booking.">Books {usd(ledgerCash)} · bank {usd(l.balance.cents)} · difference {usd(l.balance.cents - ledgerCash)}</span>
               ) : null}
               <button
                 className="btn btn-ghost"
                 disabled={busy}
-                title="Asks the bank for its balance right now. Stripe charges a few cents each time, so this only runs when you press it."
                 onClick={() =>
                   void run(async () => {
                     const r = await act<{ cents?: number; error?: string }>("check_balance", { fcAccountId: l.fcAccountId });
@@ -309,7 +308,7 @@ function ReviewRow({ txn, ctx, readOnly }: { txn: BankTxn; ctx: Ctx; readOnly: b
                 <button type="button" className="ac-link-btn" onClick={() => setSplit([{ account: code, amount: (abs / 100).toFixed(2) }, { account: "", amount: "" }])}>Split</button>
               </>
             )}
-            <button className="btn btn-primary" disabled={busy || !canBook || !confirmed} title={confirmed ? undefined : "Do the quick check above first"} onClick={() => { haptic("tap"); book(); }}>Book</button>
+            <button className="btn btn-primary" disabled={busy || !canBook || !confirmed} data-tip={confirmed ? "Books this line to the category you chose." : "Do the quick check above first: confirm money in and out reads the right way round."} onClick={() => { haptic("tap"); book(); }}>Book</button>
           </div>
         </div>
       )}

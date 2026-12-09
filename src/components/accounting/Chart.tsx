@@ -5,6 +5,7 @@ import { natural, sumByAccount } from "@/lib/accounting/ledger";
 import type { Account, AccountType } from "@/lib/accounting/types";
 import type { Ctx } from "./Accounting";
 import { act, fmtDate, usd } from "./shared";
+import { accountTip } from "./Tooltips";
 
 const GROUPS: { type: AccountType; label: string; hint: string }[] = [
   { type: "asset", label: "Assets", hint: "1xxx" },
@@ -38,7 +39,7 @@ export function Chart({ ctx }: { ctx: Ctx }) {
                 {snap.accounts.filter((a: Account) => a.type === g.type).map((a) => {
                   const bal = natural(a, sums.get(a.code));
                   return (
-                    <tr key={a.code}>
+                    <tr key={a.code} data-tip={accountTip(a.code) ?? a.note}>
                       <td className="ac-code">{a.code}</td>
                       <td>{a.name}{a.note && <span className="ac-note"> — {a.note}</span>}{a.custom && <span className="ac-kind"> custom</span>}</td>
                       <td className="num">{bal ? usd(bal) : ""}</td>
