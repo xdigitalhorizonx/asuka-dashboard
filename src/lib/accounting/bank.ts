@@ -16,6 +16,7 @@ import {
   nextDay,
   nowIso,
   reverseEntry,
+  saveBankBalance,
   saveBankLink,
   saveBankTxns,
   saveHolder,
@@ -65,7 +66,7 @@ export async function createLinkSession(): Promise<{
     account_holder: { type: "customer", customer },
     permissions: ["transactions", "balances"],
     filters: { account_subcategories: ["checking", "savings"] },
-    prefetch: ["transactions", "balances"],
+    prefetch: ["transactions"], // balances are only fetched when someone presses "Check balance"
   });
   return { clientSecret: s.client_secret ?? "", sessionId: s.id };
 }
@@ -134,7 +135,7 @@ export async function importTransactions(
     if (opts.refresh) {
       try {
         await stripe.financialConnections.accounts.refresh(link.fcAccountId, {
-          features: ["transactions", "balance"],
+          features: ["transactions"],
         });
       } catch (e) {
         res.notes.push(
@@ -319,28 +320,31 @@ export async function ruleFromTxn(
   });
 }
 
-/** Live bank balances (cents) per linked account, from Stripe. Cached briefly. */
-const balCache = new Map<
-  string,
-  { at: number; v: { cents: number; asOf: string } | null }
->();
-export async function bankBalance(
+/**
+ * Ask the bank for a fresh balance — only ever called when someone presses "Check balance"
+ * (Stripe bills each balance refresh). The answer is stored; the board shows the stored value.
+ */
+export async function checkBankBalance(
   link: BankLink,
-): Promise<{ cents: number; asOf: string } | null> {
-  const hit = balCache.get(link.fcAccountId);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.v;
-  let v: { cents: number; asOf: string } | null = null;
+): Promise<{ cents: number; asOf: string } | { error: string }> {
+  const stripe = stripeClient();
   try {
-    const a = await stripeClient().financialConnections.accounts.retrieve(
-      link.fcAccountId,
-    );
-    const cur = a.balance?.current?.usd;
-    if (a.balance && typeof cur === "number")
-      v = { cents: cur, asOf: new Date(a.balance.as_of * 1000).toISOString() };
-  } catch {
-    v = null;
+    await stripe.financialConnections.accounts.refresh(link.fcAccountId, { features: ["balance"] });
+  } catch (e) {
+    // e.g. refreshed too recently: fall through and read what Stripe already holds.
+    void e;
   }
-  balCache.set(link.fcAccountId, { at: Date.now(), v });
+  type Acct = { balance?: { as_of: number; current?: Record<string, number> } | null; balance_refresh?: { status?: string } | null };
+  let a: Acct | null = null;
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    a = (await stripe.financialConnections.accounts.retrieve(link.fcAccountId)) as unknown as Acct;
+    if (a.balance_refresh?.status && a.balance_refresh.status !== "pending") break;
+  }
+  const cur = a?.balance?.current?.usd;
+  if (!a?.balance || typeof cur !== "number") return { error: "The bank didn't return a balance yet. Try again in a minute." };
+  const v = { cents: cur, asOf: new Date(a.balance.as_of * 1000).toISOString() };
+  await saveBankBalance({ fcAccountId: link.fcAccountId, ...v });
   return v;
 }
 
@@ -448,12 +452,23 @@ export async function importCsv(text: string): Promise<CsvResult> {
 
   // Lines we already hold (from the bank feed or an earlier import of this file).
   const raw = (await listBankTxnsRaw()).filter((t) => t.fcAccountId === link.fcAccountId && t.status !== "void");
-  const free = raw.map((t) => ({ cents: t.cents, day: dayNum(t.date), exact: t.date }));
+  const csvId = (p: Row) => `csv_${link.last4}_${p.date.replace(/-/g, "")}_${p.cents}_${p.n}`;
+  const free = raw.map((t) => ({ id: t.id, cents: t.cents, day: dayNum(t.date) }));
   const fresh: BankTxn[] = [];
   let had = 0;
   const now = nowIso();
-  // Oldest first, so an exact-date match is preferred over a nearby one.
-  for (const p of [...parsed].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
+  // Pass 1: lines this importer already saved are recognised by their exact id, so a re-import is a no-op.
+  const rest: Row[] = [];
+  for (const p of parsed) {
+    const at = free.findIndex((f) => f.id === csvId(p));
+    if (at >= 0) {
+      free.splice(at, 1);
+      had++;
+    } else rest.push(p);
+  }
+  // Pass 2: the rest are matched against the bank feed's own lines (same amount, dates within 4 days).
+  // Oldest first, so the closest date is preferred.
+  for (const p of rest.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
     const d = dayNum(p.date);
     let best = -1;
     for (let i = 0; i < free.length; i++) {
@@ -467,8 +482,7 @@ export async function importCsv(text: string): Promise<CsvResult> {
       had++;
       continue;
     }
-    const id = `csv_${link.last4}_${p.date.replace(/-/g, "")}_${p.cents}_${p.n}`;
-    fresh.push({ id, fcAccountId: link.fcAccountId, date: p.date, description: p.description, cents: p.cents, status: "posted", importedAt: now });
+    fresh.push({ id: csvId(p), fcAccountId: link.fcAccountId, date: p.date, description: p.description, cents: p.cents, status: "posted", importedAt: now });
   }
   if (fresh.length) await saveBankTxns(fresh);
 

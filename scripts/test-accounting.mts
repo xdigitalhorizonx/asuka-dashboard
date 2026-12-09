@@ -292,4 +292,13 @@ await check("csv history import: dedupes against the feed, idempotent, balances 
   await assert.rejects(() => B.importCsv("Foo,Bar\n1,2"), /account-history/);
 });
 
+await check("balance: stored value only, newest check wins", async () => {
+  await S.saveBankBalance({ fcAccountId: "fca_bal", cents: 100, asOf: "2026-12-01T00:00:00.000Z" });
+  await new Promise((r) => setTimeout(r, 5));
+  await S.saveBankBalance({ fcAccountId: "fca_bal", cents: 250, asOf: "2026-12-02T00:00:00.000Z" });
+  const m = await S.latestBankBalances();
+  assert.equal(m.get("fca_bal")!.cents, 250);
+  assert.equal(m.get("fca_nobody"), undefined);
+});
+
 console.log(`\n${passed} checks passed${process.exitCode ? " — WITH FAILURES" : ""}`);

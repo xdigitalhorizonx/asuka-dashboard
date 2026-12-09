@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { listInvoices } from "@/lib/invoice/store";
 import { toCents } from "@/lib/invoice/types";
-import { applyRules, bankBalance, categorizeTxn, importCsv, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
+import { applyRules, categorizeTxn, checkBankBalance, importCsv, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
 import { EntryError } from "@/lib/accounting/ledger";
 import {
   addAccount,
@@ -16,6 +16,7 @@ import {
   listRules,
   lockedThrough,
   reverseEntry,
+  latestBankBalances,
   setDirection,
   unlinkBank,
 } from "@/lib/accounting/store";
@@ -48,13 +49,13 @@ export async function GET() {
       lockedThrough(),
       listInvoices(),
     ]);
-    const balances = await Promise.all(links.map((l) => (stripeKey() ? bankBalance(l) : Promise.resolve(null))));
+    const stored = await latestBankBalances(); // last balance someone checked; never calls Stripe
     const key = stripeKey();
     return NextResponse.json(
       {
         accounts,
         entries,
-        links: links.map((l, i) => ({ ...l, balance: balances[i] })),
+        links: links.map((l) => { const b = stored.get(l.fcAccountId); return { ...l, balance: b ? { cents: b.cents, asOf: b.asOf, checkedAt: b.checkedAt } : null }; }),
         txns,
         rules,
         lockedThrough: locked,
@@ -128,6 +129,11 @@ export async function POST(req: Request) {
         return NextResponse.json(await applyRules(), { headers: NO_STORE });
       case "bank_refresh":
         return NextResponse.json(await importTransactions({ refresh: true }), { headers: NO_STORE });
+      case "check_balance": {
+        const link = (await listBankLinks()).find((l) => l.fcAccountId === String(b.fcAccountId ?? ""));
+        if (!link) throw new Error("That bank account isn't linked.");
+        return NextResponse.json(await checkBankBalance(link), { headers: NO_STORE });
+      }
       case "import_csv":
         if (typeof b.csv !== "string" || b.csv.length > 2_000_000) throw new Error("Send the CSV file's text (under 2 MB).");
         return NextResponse.json(await importCsv(b.csv), { headers: NO_STORE });

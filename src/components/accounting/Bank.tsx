@@ -137,13 +137,26 @@ export function Bank({ ctx }: { ctx: Ctx }) {
             <div>
               <div className="ac-strong">{l.institution} · {l.name}{l.last4 ? ` ••${l.last4}` : ""}</div>
               <div className="ac-note">
-                {l.livemode ? "Live" : "Test"} · books to {l.ledger} · {l.balance ? `bank balance ${usd(l.balance.cents)} as of ${fmtDate(l.balance.asOf.slice(0, 10))}` : "bank balance not available yet"}
+                {l.livemode ? "Live" : "Test"} · books to {l.ledger} · {l.balance ? `bank balance ${usd(l.balance.cents)} as of ${fmtDate(l.balance.asOf.slice(0, 10))}` : "bank balance not checked yet"}
               </div>
             </div>
             <div className="ac-recon">
               {l.balance ? (
                 l.balance.cents === ledgerCash ? <span className="ac-ok">Books match the bank ✓</span> : <span className="ac-warn">Books {usd(ledgerCash)} · bank {usd(l.balance.cents)} · difference {usd(l.balance.cents - ledgerCash)}</span>
               ) : null}
+              <button
+                className="btn btn-ghost"
+                disabled={busy}
+                title="Asks the bank for its balance right now. Stripe charges a few cents each time, so this only runs when you press it."
+                onClick={() =>
+                  void run(async () => {
+                    const r = await act<{ cents?: number; error?: string }>("check_balance", { fcAccountId: l.fcAccountId });
+                    say(r.error ?? `Bank balance is ${usd(r.cents ?? 0)}.`);
+                  })
+                }
+              >
+                Check balance
+              </button>
               <button className="btn btn-ghost btn-danger" disabled={busy} onClick={() => { if (confirm("Stop importing from this account? Past bookings stay in the books.")) void run(() => act("unlink", { fcAccountId: l.fcAccountId })); }}>Unlink</button>
             </div>
           </div>

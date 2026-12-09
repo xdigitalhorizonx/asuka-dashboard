@@ -188,6 +188,28 @@ export async function setDirection(fcAccountId: string, flip: boolean): Promise<
   await putObject(`${BANK}dir-${fcAccountId}-${Date.now()}.json`, JSON.stringify({ fcAccountId, flip, at: nowIso() } satisfies DirectionRecord), jsonType);
 }
 
+export interface StoredBalance {
+  fcAccountId: string;
+  cents: number;
+  /** When the bank says the balance was true. */
+  asOf: string;
+  /** When we asked. */
+  checkedAt: string;
+}
+
+/** Remember a balance check. Balances are only ever fetched when someone presses "Check balance". */
+export async function saveBankBalance(b: Omit<StoredBalance, "checkedAt">): Promise<void> {
+  if (!/^[A-Za-z0-9_]+$/.test(b.fcAccountId)) throw new Error("bad bank account id");
+  await putObject(`${BANK}bal-${b.fcAccountId}-${Date.now()}.json`, JSON.stringify({ ...b, checkedAt: nowIso() } satisfies StoredBalance), jsonType);
+}
+
+/** The last balance we checked for each account (no call to Stripe). */
+export async function latestBankBalances(): Promise<Map<string, StoredBalance>> {
+  const m = new Map<string, StoredBalance>();
+  for (const b of (await readAll<StoredBalance>(BANK + "bal-")).sort((a, c) => (a.checkedAt < c.checkedAt ? -1 : 1))) m.set(b.fcAccountId, b);
+  return m;
+}
+
 /** True when this account's stored signs are the opposite of ours (decided at the direction check). */
 export async function isFlipped(fcAccountId: string): Promise<boolean> {
   return (await directions()).get(fcAccountId)?.flip === true;

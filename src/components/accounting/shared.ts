@@ -5,7 +5,7 @@ import type { AgingInput } from "@/lib/accounting/ledger";
 export interface Snapshot {
   accounts: Account[];
   entries: JournalEntry[];
-  links: (BankLink & { balance: { cents: number; asOf: string } | null })[];
+  links: (BankLink & { balance: { cents: number; asOf: string; checkedAt?: string } | null })[];
   txns: BankTxn[];
   rules: Rule[];
   lockedThrough: string | null;
