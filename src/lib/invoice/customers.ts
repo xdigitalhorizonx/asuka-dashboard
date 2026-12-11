@@ -1,6 +1,6 @@
 import { readState, writeState } from "../server-state";
 import { dateOf } from "../stripe";
-import { normalizeCustomer, type Customer, type Transaction } from "../types";
+import { customerEmails, normalizeCustomer, type Customer, type Transaction } from "../types";
 import { fmtMoney, isCardPayment, offlinePaymentLabel, type Invoice, type InvoicePayment } from "./types";
 
 /** The Customers-tab transaction id for an invoice payment, or "" when it has none yet. */
@@ -26,7 +26,7 @@ export function addInvoiceTransaction(customers: Customer[], inv: Invoice, p: In
 
   const email = inv.client.email.trim().toLowerCase();
   const name = inv.client.name.trim().toLowerCase();
-  let i = email ? customers.findIndex((c) => c.email.trim().toLowerCase() === email) : -1;
+  let i = email ? customers.findIndex((c) => customerEmails(c).some((e) => e.toLowerCase() === email)) : -1;
   if (i < 0 && name) i = customers.findIndex((c) => c.company.trim().toLowerCase() === name || c.contact.trim().toLowerCase() === name);
 
   const now = new Date().toISOString();

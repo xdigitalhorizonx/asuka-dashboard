@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./email.css";
 import type { Customer } from "@/lib/types";
 import type { BlastSummary, RecipientResult } from "@/lib/email/server";
-import { BATCH_SIZE, MAX_RECIPIENTS, emailHash, fillMergeTags, footerHtml, isEmail, normalizeEmail, splitEmails, usesMergeTags, withFooter, type MergeVars } from "@/lib/email/shared";
+import { BATCH_SIZE, MAX_RECIPIENTS, blastAddressesOf, emailHash, fillMergeTags, footerHtml, isEmail, normalizeEmail, usesMergeTags, withFooter, type MergeVars } from "@/lib/email/shared";
 import { at } from "@/lib/mount";
 import { haptic } from "@/lib/haptics";
 import { tint } from "@/lib/crm";
@@ -46,7 +46,7 @@ export function useEmailInfo() {
 /** email → opt-out key (first 32 hex of sha-256) for every customer address, computed in the browser. */
 export function useOptoutKeys(customers: Customer[]): Map<string, string> {
   const [keys, setKeys] = useState<Map<string, string>>(new Map());
-  const emails = useMemo(() => [...new Set(customers.flatMap((c) => splitEmails(c.email)))].sort().join("\n"), [customers]);
+  const emails = useMemo(() => [...new Set(customers.flatMap((c) => blastAddressesOf(c)))].sort().join("\n"), [customers]);
   useEffect(() => {
     let live = true;
     const list = emails ? emails.split("\n") : [];
@@ -131,7 +131,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
   /** Every customer address → who it belongs to (for chips, merge tags and the preview). */
   const directory = useMemo(() => {
     const m = new Map<string, MergeVars & { customerId: string }>();
-    for (const c of customers) for (const e of splitEmails(c.email)) if (!m.has(e)) m.set(e, { email: e, name: c.contact, company: c.company, customerId: c.id });
+    for (const c of customers) for (const e of blastAddressesOf(c)) if (!m.has(e)) m.set(e, { email: e, name: c.contact, company: c.company, customerId: c.id });
     return m;
   }, [customers]);
 
@@ -141,7 +141,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
     return !k || !optoutSet.has(k);
   });
   const unsubscribedCount = allCustomerEmails.length - subscribed.length;
-  const noEmailCount = customers.filter((c) => !splitEmails(c.email).length).length;
+  const noEmailCount = customers.filter((c) => !blastAddressesOf(c).length).length;
 
   const setTo = (fn: (to: string[]) => string[]) => setDraft((d) => ({ ...d, to: fn(d.to) }));
 

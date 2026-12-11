@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
-import { normalizeCustomer, type Customer, type Transaction } from "./types";
+import { customerEmails, normalizeCustomer, type Customer, type Transaction } from "./types";
 
 /**
  * Shared Stripe → Customers logic used by the bulk sync (/api/stripe/sync) and the
@@ -74,7 +74,7 @@ export function buildIndex(customers: Customer[]): CustomerIndex {
 
 function indexOne(ix: CustomerIndex, c: Customer) {
   if (c.stripeCustomerId) ix.byStripeId.set(c.stripeCustomerId, c.id);
-  if (c.email) ix.byEmail.set(c.email.toLowerCase(), c.id);
+  for (const e of customerEmails(c)) if (!ix.byEmail.has(e.toLowerCase())) ix.byEmail.set(e.toLowerCase(), c.id);
 }
 
 function customerFields(sc: StripeCustomer) {

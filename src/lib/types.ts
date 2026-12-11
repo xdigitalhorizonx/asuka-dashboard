@@ -150,13 +150,25 @@ export interface Transaction {
   stripeId?: string;
 }
 
+/** One phone number or email address, with an optional label ("Mobile", "Billing"). */
+export interface ContactEntry {
+  value: string;
+  label: string;
+}
+
 export interface Customer {
   id: string;
   company: string;
   contact: string;
   address: string;
+  /** Main phone — always phones[0] (invoices and Stripe use it). */
   phone: string;
+  /** Main email — always emails[0] (invoices and Stripe use it). */
   email: string;
+  /** Every phone, main first. */
+  phones: ContactEntry[];
+  /** Every email address, main first. */
+  emails: ContactEntry[];
   website: string;
   notes: string;
   /** Newest first. */
@@ -237,6 +249,49 @@ function isTransaction(v: unknown): v is Transaction {
   return typeof t.id === "string" && Number.isFinite(Number(t.amount)) && isPaymentMethod(t.method) && typeof t.date === "string";
 }
 
+const MAX_CONTACTS = 20;
+const emailKey = (v: string) => v.trim().toLowerCase();
+/** Phones match on their digits, so "(775) 555-0100" and "775.555.0100" are one number. */
+const phoneKey = (v: string) => v.replace(/\D/g, "") || v.trim().toLowerCase();
+
+/**
+ * The customer's list with `primary` first. Older records had only one
+ * `email` (sometimes several, comma-separated) and one `phone`; those become the list.
+ * A main value that isn't in the list yet (a Stripe or invoice fill-in) is added on top.
+ */
+function contactList(raw: unknown, primary: string, kind: "email" | "phone"): ContactEntry[] {
+  const key = kind === "email" ? emailKey : phoneKey;
+  const parts = primary.split(/[\s,;]+/).filter(Boolean);
+  // "a@x.com, b@y.com" is two addresses; anything that isn't a clean list stays as typed.
+  const fromPrimary = kind === "email" && parts.length > 1 && parts.every((p) => p.includes("@")) ? parts : [primary];
+  const given = Array.isArray(raw)
+    ? raw.filter((e): e is ContactEntry => !!e && typeof e === "object" && typeof (e as ContactEntry).value === "string")
+    : [];
+  const out: ContactEntry[] = [];
+  const seen = new Set<string>();
+  const add = (value: string, label: string) => {
+    const v = value.trim().slice(0, 200);
+    if (!v || out.length >= MAX_CONTACTS) return;
+    const k = key(v);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ value: v, label: label.trim().slice(0, 40) });
+  };
+  for (const p of fromPrimary) add(p, str(given.find((e) => key(e.value) === key(p))?.label));
+  for (const e of given) add(e.value, str(e.label));
+  return out;
+}
+
+/** Every email address on a customer, main first. */
+export function customerEmails(c: Pick<Customer, "emails" | "email">): string[] {
+  return c.emails?.length ? c.emails.map((e) => e.value) : contactList(undefined, c.email || "", "email").map((e) => e.value);
+}
+
+/** Every phone number on a customer, main first. */
+export function customerPhones(c: Pick<Customer, "phones" | "phone">): string[] {
+  return c.phones?.length ? c.phones.map((e) => e.value) : c.phone ? [c.phone] : [];
+}
+
 export function normalizeCustomer(raw: Partial<Customer> & { id: string }): Customer {
   const now = new Date().toISOString();
   const tx = (Array.isArray(raw.transactions) ? raw.transactions.filter(isTransaction) : []).map((t) => ({
@@ -249,13 +304,17 @@ export function normalizeCustomer(raw: Partial<Customer> & { id: string }): Cust
     ...(t.stripeId ? { stripeId: t.stripeId } : {}),
   }));
   tx.sort((a, b) => (a.date === b.date ? (a.createdAt < b.createdAt ? 1 : -1) : a.date < b.date ? 1 : -1));
+  const phones = contactList(raw.phones, str(raw.phone), "phone");
+  const emails = contactList(raw.emails, str(raw.email), "email");
   return {
     id: raw.id,
     company: str(raw.company),
     contact: str(raw.contact),
     address: str(raw.address),
-    phone: str(raw.phone),
-    email: str(raw.email),
+    phone: phones[0]?.value ?? "",
+    email: emails[0]?.value ?? "",
+    phones,
+    emails,
     website: str(raw.website),
     notes: str(raw.notes),
     transactions: tx,
@@ -263,6 +322,27 @@ export function normalizeCustomer(raw: Partial<Customer> & { id: string }): Cust
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || raw.createdAt || now,
   };
+}
+
+/**
+ * A board tab opened before customers could hold several phones and emails posts
+ * customers without those lists. Keep the stored lists for them (the posted main
+ * phone/email still goes first), so an old tab can't wipe a customer's extras.
+ */
+export function keepContactLists(posted: unknown, current: Customer[]): unknown {
+  if (!Array.isArray(posted)) return posted;
+  const byId = new Map(current.map((c) => [c.id, c]));
+  return posted.map((c) => {
+    if (!c || typeof c !== "object") return c;
+    const pc = c as Partial<Customer>;
+    const stored = typeof pc.id === "string" ? byId.get(pc.id) : undefined;
+    if (!stored) return c;
+    return {
+      ...pc,
+      ...(Array.isArray(pc.phones) ? {} : { phones: stored.phones }),
+      ...(Array.isArray(pc.emails) ? {} : { emails: stored.emails }),
+    };
+  });
 }
 
 export function normalizeCustomers(raw: unknown): Customer[] {

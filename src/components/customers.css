@@ -1,0 +1,21 @@
+/* Customers: several phones and emails per customer. */
+.cx-groups { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.cx-group { container-type: inline-size; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--color-border); border-radius: 14px; display: grid; gap: 8px; min-width: 0; }
+.cx-group legend { padding: 0 6px; }
+.cx-row { display: grid; grid-template-columns: minmax(0, 1fr) 104px 86px 32px; gap: 6px; align-items: center; }
+.cx-row .input[aria-invalid="true"] { border-color: var(--color-danger); }
+.cx-label-in { min-width: 0; }
+.cx-main { justify-self: center; font-size: 11px; font-weight: 600; letter-spacing: 0.03em; padding: 3px 9px; border-radius: 999px; color: var(--color-green); background: color-mix(in srgb, var(--color-mint) 14%, white); border: 1px solid color-mix(in srgb, var(--color-mint) 40%, transparent); }
+.cx-mini { min-height: 32px; padding: 2px 6px; font-size: 12px; white-space: nowrap; }
+.cx-x { min-height: 32px; width: 32px; padding: 0; font-size: 18px; line-height: 1; color: var(--color-muted); }
+.cx-x:hover { color: var(--color-danger); }
+.cx-add { justify-self: start; min-height: 32px; padding: 2px 10px; font-size: 13px; color: var(--color-accent); }
+.cx-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.cx-tag { font-size: 11px; font-weight: 600; letter-spacing: 0.02em; padding: 1px 8px; border-radius: 999px; color: var(--color-muted); background: color-mix(in srgb, var(--color-text) 5%, white); }
+.cx-tag-main { color: var(--color-green); background: color-mix(in srgb, var(--color-mint) 14%, white); }
+
+/* Narrow panel (the side card, phones): label and buttons drop under the number. */
+@container (max-width: 420px) {
+  .cx-row { grid-template-columns: minmax(0, 1fr) 86px 32px; }
+  .cx-row > .input:first-child { grid-column: 1 / -1; }
+}

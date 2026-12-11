@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
-import { PAYMENT_METHODS, customerTotal, type Customer, type PaymentMethod, type Transaction } from "@/lib/types";
+import { PAYMENT_METHODS, customerTotal, normalizeCustomer, type ContactEntry, type Customer, type PaymentMethod, type Transaction } from "@/lib/types";
 import { uid, useAsukaStore } from "@/lib/store";
 import { ago, localToday, tint } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
 import { at } from "@/lib/mount";
 import { EmailBlasts, useEmailInfo, useOptoutKeys } from "./EmailBlasts";
-import { splitEmails } from "@/lib/email/shared";
+import { blastAddressesOf, isEmail, normalizeEmail } from "@/lib/email/shared";
+import "./customers.css";
 
 type Store = ReturnType<typeof useAsukaStore>;
 
@@ -39,12 +40,58 @@ function displayName(c: Customer): string {
   return c.company || c.contact || "Unnamed customer";
 }
 
-const EMPTY = { company: "", contact: "", address: "", phone: "", email: "", website: "", notes: "" };
-type Fields = typeof EMPTY;
+interface Fields {
+  company: string;
+  contact: string;
+  address: string;
+  website: string;
+  notes: string;
+  /** Main first. */
+  phones: ContactEntry[];
+  /** Main first. */
+  emails: ContactEntry[];
+}
+
+const blankEntry = (): ContactEntry => ({ value: "", label: "" });
+const EMPTY: Fields = { company: "", contact: "", address: "", website: "", notes: "", phones: [blankEntry()], emails: [blankEntry()] };
+
+/** The lists, even for a copy saved before customers had them. */
+function contactsOf(c: Customer): { phones: ContactEntry[]; emails: ContactEntry[] } {
+  return c.phones && c.emails ? { phones: c.phones, emails: c.emails } : normalizeCustomer(c);
+}
 
 function fieldsOf(c: Customer): Fields {
-  return { company: c.company, contact: c.contact, address: c.address, phone: c.phone, email: c.email, website: c.website, notes: c.notes };
+  const { phones, emails } = contactsOf(c);
+  return {
+    company: c.company,
+    contact: c.contact,
+    address: c.address,
+    website: c.website,
+    notes: c.notes,
+    phones: phones.length ? phones : [blankEntry()],
+    emails: emails.length ? emails : [blankEntry()],
+  };
 }
+
+/** Form fields → the customer's saved shape (blank rows dropped; main = first). */
+function customerFields(f: Fields): Omit<Customer, "id" | "transactions" | "createdAt" | "updatedAt"> {
+  const clean = (list: ContactEntry[]) => list.map((e) => ({ value: e.value.trim(), label: e.label.trim() })).filter((e) => e.value);
+  const phones = clean(f.phones);
+  const emails = clean(f.emails);
+  return {
+    company: f.company.trim(),
+    contact: f.contact.trim(),
+    address: f.address.trim(),
+    website: f.website.trim(),
+    notes: f.notes.trim(),
+    phones,
+    emails,
+    phone: phones[0]?.value ?? "",
+    email: emails[0]?.value ?? "",
+  };
+}
+
+const digits = (v: string) => v.replace(/\D/g, "");
 
 export function Customers({ store }: { store: Store }) {
   const [view, setView] = useState<"list" | "blasts">("list");
@@ -52,7 +99,7 @@ export function Customers({ store }: { store: Store }) {
   const optoutKeys = useOptoutKeys(store.customers);
   const optedOut = new Set(email.info?.optouts || []);
   /** The customer's addresses that unsubscribed from blasts. */
-  const unsubscribedOf = (c: Customer) => splitEmails(c.email).filter((e) => optedOut.has(optoutKeys.get(e) || ""));
+  const unsubscribedOf = (c: Customer) => blastAddressesOf(c).filter((e) => optedOut.has(optoutKeys.get(e) || ""));
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(store.customers[0]?.id ?? null);
   const [adding, setAdding] = useState(false);
@@ -61,10 +108,15 @@ export function Customers({ store }: { store: Store }) {
   const active = store.customers.find((c) => c.id === sel) || null;
 
   const needle = q.trim().toLowerCase();
+  // "5550100" finds "(775) 555-0100": numbers match on digits too.
+  const needleDigits = digits(needle).length >= 3 && !/[a-z@]/.test(needle) ? digits(needle) : "";
   const visible = (needle
-    ? store.customers.filter((c) =>
-        [c.company, c.contact, c.email, c.phone, c.address, c.website, c.notes].join(" ").toLowerCase().includes(needle)
-      )
+    ? store.customers.filter((c) => {
+        const { phones, emails } = contactsOf(c);
+        const contactText = [...phones, ...emails].flatMap((e) => [e.value, e.label]);
+        if ([c.company, c.contact, c.address, c.website, c.notes, ...contactText].join(" ").toLowerCase().includes(needle)) return true;
+        return !!needleDigits && phones.some((p) => digits(p.value).includes(needleDigits));
+      })
     : store.customers
   ).slice().sort((a, b) => displayName(a).localeCompare(displayName(b)));
 
@@ -85,7 +137,7 @@ export function Customers({ store }: { store: Store }) {
   }
   function addCustomer(f: Fields) {
     const now = new Date().toISOString();
-    const c: Customer = { id: uid("c"), ...f, transactions: [], createdAt: now, updatedAt: now };
+    const c: Customer = { id: uid("c"), ...customerFields(f), transactions: [], createdAt: now, updatedAt: now };
     store.setCustomers((cs) => [c, ...cs]);
     setSel(c.id);
     setQ("");
@@ -235,8 +287,10 @@ export function Customers({ store }: { store: Store }) {
 
 function CustomerForm({ title, initial, onSave, onCancel }: { title: string; initial: Fields; onSave: (f: Fields) => void; onCancel: () => void }) {
   const [f, setF] = useState<Fields>(initial);
-  const set = (k: keyof Fields) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
-  const valid = f.company.trim() || f.contact.trim();
+  type TextKey = "company" | "contact" | "address" | "website" | "notes";
+  const set = (k: TextKey) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
+  const badEmail = f.emails.find((e) => e.value.trim() && !isEmail(normalizeEmail(e.value)));
+  const valid = (f.company.trim() || f.contact.trim()) && !badEmail;
   return (
     <form
       className="card"
@@ -244,8 +298,7 @@ function CustomerForm({ title, initial, onSave, onCancel }: { title: string; ini
       onSubmit={(e) => {
         e.preventDefault();
         if (!valid) return;
-        const trimmed = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.trim()])) as Fields;
-        onSave(trimmed);
+        onSave(f);
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
@@ -255,11 +308,14 @@ function CustomerForm({ title, initial, onSave, onCancel }: { title: string; ini
       <div className="fields">
         <input className="input" placeholder="Company name" value={f.company} onChange={set("company")} aria-label="Company name" autoFocus />
         <input className="input" placeholder="Contact (person)" value={f.contact} onChange={set("contact")} aria-label="Contact" />
-        <input className="input" type="tel" inputMode="tel" autoComplete="tel" placeholder="Contact phone" value={f.phone} onChange={set("phone")} aria-label="Contact phone" />
-        <input className="input" type="email" inputMode="email" autoComplete="email" placeholder="Contact email" value={f.email} onChange={set("email")} aria-label="Contact email" />
         <input className="input" inputMode="url" placeholder="Website" value={f.website} onChange={set("website")} aria-label="Website" />
         <input className="input" placeholder="Address" value={f.address} onChange={set("address")} aria-label="Address" />
       </div>
+      <div className="cx-groups">
+        <ContactRows kind="phone" list={f.phones} onChange={(phones) => setF({ ...f, phones })} />
+        <ContactRows kind="email" list={f.emails} onChange={(emails) => setF({ ...f, emails })} />
+      </div>
+      {badEmail && <p className="eb-warn eb-err" role="alert">“{badEmail.value.trim()}” isn&rsquo;t a complete email address — fix or remove it to save.</p>}
       <textarea className="input" style={{ height: 72, resize: "vertical" }} placeholder="Notes" value={f.notes} onChange={set("notes")} aria-label="Notes" />
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
         <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>
@@ -269,9 +325,87 @@ function CustomerForm({ title, initial, onSave, onCancel }: { title: string; ini
   );
 }
 
+const LABEL_IDEAS = {
+  phone: ["Mobile", "Office", "Home", "Work", "Fax"],
+  email: ["Work", "Personal", "Billing", "Office"],
+};
+
+/** Editable list of phones or emails: the first row is the main one invoices use. */
+function ContactRows({ kind, list, onChange }: { kind: "phone" | "email"; list: ContactEntry[]; onChange: (next: ContactEntry[]) => void }) {
+  const noun = kind === "phone" ? "phone" : "email";
+  const listId = `cx-labels-${kind}`;
+  const update = (i: number, patch: Partial<ContactEntry>) => onChange(list.map((e, j) => (j === i ? { ...e, ...patch } : e)));
+  const removeAt = (i: number) => {
+    const next = list.filter((_, j) => j !== i);
+    onChange(next.length ? next : [blankEntry()]);
+  };
+  const makeMain = (i: number) => onChange([list[i], ...list.filter((_, j) => j !== i)]);
+  /** After "+ Add another…", the cursor goes to the new row. */
+  const [added, setAdded] = useState(false);
+  return (
+    <fieldset className="cx-group">
+      <legend className="label">{kind === "phone" ? "Phones" : "Emails"}</legend>
+      <datalist id={listId}>
+        {LABEL_IDEAS[kind].map((l) => <option key={l} value={l} />)}
+      </datalist>
+      {list.map((e, i) => {
+        const main = i === 0;
+        const bad = kind === "email" && !!e.value.trim() && !isEmail(normalizeEmail(e.value));
+        return (
+          <div key={i} className="cx-row">
+            <input
+              className="input"
+              type={kind === "phone" ? "tel" : "email"}
+              inputMode={kind === "phone" ? "tel" : "email"}
+              autoComplete={main ? (kind === "phone" ? "tel" : "email") : "off"}
+              placeholder={main ? `Main ${noun}` : `Another ${noun}`}
+              value={e.value}
+              onChange={(ev) => update(i, { value: ev.target.value })}
+              aria-label={main ? `Main ${noun}` : `${kind === "phone" ? "Phone" : "Email"} ${i + 1}`}
+              aria-invalid={bad || undefined}
+              autoFocus={added && i === list.length - 1}
+            />
+            <input
+              className="input cx-label-in"
+              list={listId}
+              placeholder="Label"
+              maxLength={40}
+              value={e.label}
+              onChange={(ev) => update(i, { label: ev.target.value })}
+              aria-label={`Label for ${noun} ${i + 1}`}
+            />
+            {main ? (
+              <span className="cx-main" title={kind === "phone" ? "Main phone — shown first and put on invoices" : "Main email — shown first and put on invoices"}>Main</span>
+            ) : (
+              <button type="button" className="btn btn-ghost cx-mini" onClick={() => makeMain(i)} title={`Make this the main ${noun}`} aria-label={`Make ${e.value || `${noun} ${i + 1}`} the main ${noun}`}>
+                Make main
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost cx-x" onClick={() => removeAt(i)} title={`Remove this ${noun}`} aria-label={`Remove ${e.value || `${noun} ${i + 1}`}`}>
+              ×
+            </button>
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        className="btn btn-ghost cx-add"
+        disabled={list.length >= 20 || !list[list.length - 1]?.value.trim()}
+        onClick={() => {
+          setAdded(true);
+          onChange([...list, blankEntry()]);
+        }}
+      >
+        + Add {kind === "phone" ? "another phone" : "another email"}
+      </button>
+    </fieldset>
+  );
+}
+
 function CustomerDetail({ customer, unsubscribed, onEmailPrefs, onPatch, onDelete }: { customer: Customer; unsubscribed: string[]; onEmailPrefs: () => void; onPatch: (fn: (c: Customer) => Partial<Customer>) => void; onDelete: () => void }) {
   const [prefBusy, setPrefBusy] = useState(false);
-  const emails = splitEmails(customer.email);
+  const { phones, emails } = contactsOf(customer);
+  const offSet = new Set(unsubscribed);
   /** Opt an address out of (or back into) email blasts — e.g. they asked on the phone. */
   async function setOptout(address: string, out: boolean) {
     if (!out && !window.confirm(`${address} unsubscribed from your email blasts. Only put them back if they asked you to. Re-subscribe?`)) return;
@@ -316,7 +450,7 @@ function CustomerDetail({ customer, unsubscribed, onEmailPrefs, onPatch, onDelet
         title="Edit customer"
         initial={fieldsOf(customer)}
         onSave={(f) => {
-          onPatch(() => f);
+          onPatch(() => customerFields(f));
           setEditing(false);
           haptic("save");
         }}
@@ -340,20 +474,41 @@ function CustomerDetail({ customer, unsubscribed, onEmailPrefs, onPatch, onDelet
       </div>
 
       <dl style={{ margin: "16px 0 0", display: "grid", gridTemplateColumns: "76px minmax(0, 1fr)", rowGap: 8, columnGap: 10 }}>
-        <dt className="label" style={{ paddingTop: 2 }}>Phone</dt>
-        <dd style={{ margin: 0, fontSize: 16 }}>{customer.phone ? <a href={`tel:${customer.phone.replace(/[^\d+]/g, "")}`} style={link}>{customer.phone}</a> : dash}</dd>
-        <dt className="label" style={{ paddingTop: 2 }}>Email</dt>
-        <dd style={{ margin: 0, minWidth: 0 }}>
-          <div style={ellipsis}>{customer.email ? <a href={`mailto:${customer.email}`} style={link}>{customer.email}</a> : dash}</div>
-          {emails.map((e) => {
-            const off = unsubscribed.includes(e);
+        <dt className="label" style={{ paddingTop: 2 }}>{phones.length > 1 ? "Phones" : "Phone"}</dt>
+        <dd style={{ margin: 0, minWidth: 0, display: "grid", gap: 6 }}>
+          {phones.length === 0 && dash}
+          {phones.map((p, i) => (
+            <div key={`${p.value}-${i}`} className="cx-line">
+              <a href={`tel:${p.value.replace(/[^\d+]/g, "")}`} style={{ ...link, fontSize: 16 }}>{p.value}</a>
+              {p.label && <span className="cx-tag">{p.label}</span>}
+              {i === 0 && phones.length > 1 && <span className="cx-tag cx-tag-main">Main</span>}
+            </div>
+          ))}
+        </dd>
+        <dt className="label" style={{ paddingTop: 2 }}>{emails.length > 1 ? "Emails" : "Email"}</dt>
+        <dd style={{ margin: 0, minWidth: 0, display: "grid", gap: 8 }}>
+          {emails.length === 0 && dash}
+          {emails.map((e, i) => {
+            const address = normalizeEmail(e.value);
+            const valid = isEmail(address);
+            const off = offSet.has(address);
             return (
-              <div key={e} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4, fontSize: 13 }}>
-                {off ? <span className="eb-badge">Unsubscribed from blasts</span> : <span style={{ color: "var(--color-muted)" }}>Gets email blasts</span>}
-                {emails.length > 1 && <span style={{ color: "var(--color-muted)" }}>{e}</span>}
-                <button type="button" className="btn btn-ghost" disabled={prefBusy} onClick={() => void setOptout(e, !off)} style={{ minHeight: 28, padding: "2px 8px", fontSize: 12 }}>
-                  {off ? "Re-subscribe" : "Unsubscribe"}
-                </button>
+              <div key={`${e.value}-${i}`} style={{ minWidth: 0 }}>
+                <div className="cx-line">
+                  <a href={`mailto:${e.value}`} style={{ ...link, ...ellipsis, minWidth: 0 }}>{e.value}</a>
+                  {e.label && <span className="cx-tag">{e.label}</span>}
+                  {i === 0 && emails.length > 1 && <span className="cx-tag cx-tag-main">Main</span>}
+                </div>
+                {valid ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 2, fontSize: 13 }}>
+                    {off ? <span className="eb-badge">Unsubscribed from blasts</span> : <span style={{ color: "var(--color-muted)" }}>Gets email blasts</span>}
+                    <button type="button" className="btn btn-ghost" disabled={prefBusy} onClick={() => void setOptout(address, !off)} style={{ minHeight: 28, padding: "2px 8px", fontSize: 12 }}>
+                      {off ? "Re-subscribe" : "Unsubscribe"}
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ marginTop: 2, fontSize: 13, color: "var(--color-danger)" }}>Not a valid address — no blasts go here</div>
+                )}
               </div>
             );
           })}

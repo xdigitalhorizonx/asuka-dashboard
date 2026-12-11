@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { AppState } from "@/lib/types";
+import { keepContactLists, type AppState, type Customer } from "@/lib/types";
 import { readState, writeState } from "@/lib/server-state";
 import { clientPayload, errorMessage, listReminders, remindersBackend } from "@/lib/reminders";
 import { googleStatus } from "@/lib/google";
@@ -65,6 +65,7 @@ export async function POST(req: Request) {
     const google = remindersBackend(current) === "google";
     const state = await writeState({
       ...body.state,
+      customers: keepContactLists(body.state.customers, current.customers) as Customer[],
       ...(google ? { reminders: current.reminders } : {}),
       ...serverOwned(current),
     });

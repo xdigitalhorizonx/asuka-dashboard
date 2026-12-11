@@ -15,6 +15,11 @@ export function isEmail(raw: string): boolean {
 }
 
 /** Every address in a free-text field ("a@x.com, b@y.com; c@z.com"), normalized and de-duplicated. */
+/** A customer's valid, normalized addresses for blasts — every email they have, main first. */
+export function blastAddressesOf(c: { email: string; emails?: { value: string }[] }): string[] {
+  return splitEmails(c.emails?.length ? c.emails.map((e) => e.value).join(" ") : c.email || "");
+}
+
 export function splitEmails(raw: string): string[] {
   const out: string[] = [];
   for (const part of raw.split(/[\s,;]+/)) {

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { readState } from "@/lib/server-state";
 import { gmailAuthFor } from "@/lib/google";
 import { createBlast, defaultFromName, footerAddress, listOptoutKeys, optoutKey, senderEmail, summarizeNew, unsubscribeBase, type BlastRecipient } from "@/lib/email/server";
-import { MAX_RECIPIENTS, isEmail, normalizeEmail, splitEmails } from "@/lib/email/shared";
+import { MAX_RECIPIENTS, blastAddressesOf, isEmail, normalizeEmail } from "@/lib/email/shared";
 import { requestOrigin } from "../../google/oauth";
 
 export const runtime = "nodejs";
@@ -26,10 +26,10 @@ export async function POST(req: Request) {
     const state = await readState();
     if (!(await gmailAuthFor(state))) return NextResponse.json({ error: "Gmail sending isn't connected — use Connect Gmail first" }, { status: 409 });
 
-    // Every customer email (a customer's field may hold several addresses) → their details.
+    // Every address on every customer → that customer's details.
     const byEmail = new Map<string, BlastRecipient>();
     for (const c of state.customers) {
-      for (const e of splitEmails(c.email)) {
+      for (const e of blastAddressesOf(c)) {
         if (!byEmail.has(e)) byEmail.set(e, { email: e, name: c.contact, company: c.company, customerId: c.id });
       }
     }

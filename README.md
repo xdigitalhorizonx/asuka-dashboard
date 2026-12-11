@@ -37,7 +37,8 @@ invoice links stay on this project's own host, `asuka-dashboard-jet.vercel.app`.
 - CRM kanban: New Lead, **Appointment Set**, Proposal Sent, Closed/Won, Lost — SMS leads land in **New Lead**
   - per-lead timestamped **note log** (add / delete), editable background block, lead search
   - leads in Appointment Set carry an appointment date/time that shows on the Calendar and the Overview
-- **Customers** tab: company, contact, address, phone, email, website, notes; per-customer
+- **Customers** tab: company, contact, address, any number of phones and emails (each with an
+  optional label; the first is the main one invoices and Stripe use), website, notes; per-customer
   transactions (**+** → check / cash / card) with all-time and month totals
   - **⟳ SYNC STRIPE** pulls Stripe customers + succeeded charges (`STRIPE_SECRET_KEY`); it only
     fills blank fields and dedupes by Stripe id, so manual corrections are never overwritten
