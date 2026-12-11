@@ -45,6 +45,9 @@ invoice links stay on this project's own host, `asuka-dashboard-jet.vercel.app`.
     `STRIPE_WEBHOOK_SECRET`) on charge succeeded/updated/refunded and customer created/updated,
     so a sale shows up on the board within seconds; a daily Vercel Cron (`vercel.json`, 02:15 PT)
     re-runs the full sync as a safety net (`CRON_SECRET`)
+  - **Email blasts** sub-tab: HTML email to customers from brandon@digitalhorizon.dev through Gmail,
+    with a live preview, a test send to yourself and an unsubscribe link in every email — see
+    *Email blasts* below
 - **Password gate**: set `ASUKA_DASHBOARD_PASSWORD` and the whole board (UI + `/api/state`) requires
   a login; `/api/sync` keeps its own bearer token so the Asuka bot is unaffected
 - JSON export / import (local backup) + Vercel Blob server vault
@@ -128,6 +131,11 @@ own host. Sessions are per host: a login on one is not a login on the other.
   When set it wins over the in-app connection and can only be disconnected by removing the var.
 - `GOOGLE_TASKS_LIST` — optional Google task-list id; default `@default` (the account's "My Tasks")
 - `GOOGLE_CALENDAR_ID` — optional calendar to show; default `primary`
+- `BLAST_POSTAL_ADDRESS` — the mailing address in every email blast's footer (CAN-SPAM wants a street
+  address or PO box). Unset, the footer says "Carson City, NV" and the composer flags it.
+- `BLAST_FROM_NAME` — optional; the default From name on blasts. Default `Digital Horizon`.
+- `EMAIL_LINK_SECRET` — optional; signs unsubscribe links (falls back to `ASUKA_SESSION_SECRET`, then the
+  password). Changing it breaks the unsubscribe links in emails already sent.
 
 - `ASUKA_SMS_OWNERS` — numbers whose inbound texts Asuka acts on (normally only Brandon)
 - `DIALPAD_WEBHOOK_SECRET` — secret of the Dialpad SMS webhook pointed at `/api/dialpad/inbound`
@@ -140,6 +148,42 @@ own host. Sessions are per host: a login on one is not a login on the other.
 - `sms_inbox` `{include_handled?}` / `sms_ack` `{ids}` — texts from `ASUKA_SMS_OWNERS` that arrived via the Dialpad webhook
 
 Asuka sends texts herself; this deployment only receives them. Incoming texts live as write-once objects under `asuka-command-center/ops/` in Blob, not in the board vault, so a browser save can never erase them.
+
+## Email blasts
+
+Customers → **Email blasts**: write an HTML email, preview it, send it to customers.
+
+- **From** brandon@digitalhorizon.dev (the From name is editable). Sent with the Gmail API
+  (`gmail.send` scope — send only, it can't read mail) through the board's Google connection, so
+  copies land in that mailbox's Sent folder and replies come back to it. The scope is part of
+  **Connect Google**; a link made before it existed needs one reconnect (the tab shows a
+  **Connect Gmail** button until it has it). Only the in-app connection can send — never
+  `GOOGLE_TASKS_REFRESH_TOKEN`. The Gmail API must be enabled in the OAuth client's Google Cloud project.
+- **To**: type addresses (Enter, comma, space or paste a list), or **+ All customers**: every address
+  on the Customers tab at that moment, so a customer added today is included automatically. A
+  customer field holding several addresses gives each its own email. Unsubscribed addresses are left
+  out (and struck through if typed).
+- **Each person gets their own message**, addressed only to them: no shared To, Cc or Bcc.
+- **Merge tags** `{{first_name|there}}`, `{{name}}`, `{{company}}`, `{{email}}` are filled per person
+  from the Customers tab (text after `|` is the fallback). **Preview as** shows any recipient's copy;
+  Desktop / Phone width. **Send test to me** sends one copy, marked [TEST], to the sending account only.
+- **Footer + unsubscribe** on every email: sender, `BLAST_POSTAL_ADDRESS`, and a personal unsubscribe
+  link, plus `List-Unsubscribe` / `List-Unsubscribe-Post` headers (Gmail's and Apple Mail's
+  one-click unsubscribe). The link is `/api/public/unsubscribe?u=<key>.<sig>` — reached on
+  production as `digitalhorizon.dev/centraldogma/api/public/unsubscribe`, which the site already
+  forwards. Opening it only asks; the button (or a mail app's one-click POST) records the opt-out.
+  The token is an HMAC-signed hash of the address, so no address appears in the link.
+- **Opt-outs** are stored as `email/optouts/<first 32 hex of sha-256(address)>.json` — no address at
+  rest. The customer's card shows *Unsubscribed from blasts* with **Re-subscribe** (only if they ask),
+  and **Unsubscribe** marks someone do-not-email by hand.
+- **Sending**: the board freezes the blast (`POST /api/email/blasts`: dedupe, drop opt-outs, look up
+  merge details), then sends it 10 at a time (`POST /api/email/blasts/<id>/send {batch}`), ~2 per
+  second, re-checking opt-outs before each batch. A batch is claimed with a write-once lock object
+  before it goes out, so a retry, double click or second tab can never send it twice. Closing the tab
+  mid-send leaves a **Resume** button in *Sent blasts*; failures show per address with **Retry failed**.
+  Max 1,500 recipients a blast (Gmail Workspace sends about 2,000 a day).
+- `/api/email/*` needs a board session: the Asuka bot's sync bearer is refused there (`proxy.ts`).
+- Tests: `npx tsx scripts/test-email.mts`.
 
 ## Google: Tasks + Calendar
 

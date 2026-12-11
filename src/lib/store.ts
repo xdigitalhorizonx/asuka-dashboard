@@ -52,9 +52,11 @@ export interface GoogleStatus {
   connectedAt?: string;
   tasks: boolean;
   calendar: boolean;
+  /** The in-app link granted gmail.send, so Customers → Email blasts can send as this account. */
+  gmail?: boolean;
 }
 
-const NO_GOOGLE: GoogleStatus = { configured: false, connected: false, account: "", tasks: false, calendar: false };
+const NO_GOOGLE: GoogleStatus = { configured: false, connected: false, account: "", tasks: false, calendar: false, gmail: false };
 
 /** Where reminders are coming from, as reported by the server. */
 export interface RemindersInfo {

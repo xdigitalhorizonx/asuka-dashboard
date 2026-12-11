@@ -19,7 +19,11 @@ import type { AppState, GoogleLink } from "./types";
 
 export const TASKS_SCOPE = "https://www.googleapis.com/auth/tasks";
 export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events";
-export const SCOPES = ["openid", "email", TASKS_SCOPE, CALENDAR_SCOPE];
+/** Send-only Gmail access, for Customers → Email blasts (it cannot read or delete mail). */
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+export const SCOPES = ["openid", "email", TASKS_SCOPE, CALENDAR_SCOPE, GMAIL_SEND_SCOPE];
+/** What a GOOGLE_TASKS_REFRESH_TOKEN minted by scripts/google-tasks-auth.mjs carries (never Gmail). */
+const ENV_SCOPES = ["openid", "email", TASKS_SCOPE, CALENDAR_SCOPE];
 
 const TOKEN_URL = () => process.env.GOOGLE_OAUTH_TOKEN_URL || "https://oauth2.googleapis.com/token";
 const AUTH_URL = () => process.env.GOOGLE_OAUTH_AUTH_URL || "https://accounts.google.com/o/oauth2/v2/auth";
@@ -59,7 +63,7 @@ export function googleStatus(state: Pick<AppState, "google">) {
   const env = !!process.env.GOOGLE_TASKS_REFRESH_TOKEN;
   const link = state.google;
   const connected = googleConnected(state);
-  const scopes = env ? SCOPES : link?.scopes ?? [];
+  const scopes = env ? ENV_SCOPES : link?.scopes ?? [];
   return {
     configured: googleConfigured(),
     connected,
@@ -68,6 +72,8 @@ export function googleStatus(state: Pick<AppState, "google">) {
     ...(link?.connectedAt && !env ? { connectedAt: link.connectedAt } : {}),
     tasks: connected && scopes.includes(TASKS_SCOPE),
     calendar: connected && scopes.includes(CALENDAR_SCOPE),
+    // Gmail sending only ever uses the in-app (vault) link, never the env token: see gmailAuthFor.
+    gmail: googleConfigured() && !!link?.refreshTokenEnc && link.scopes.includes(GMAIL_SEND_SCOPE),
   };
 }
 
@@ -75,11 +81,23 @@ export function googleStatus(state: Pick<AppState, "google">) {
 export async function googleAuthFor(state: Pick<AppState, "google">): Promise<GoogleAuth | null> {
   if (!googleConfigured()) return null;
   const env = process.env.GOOGLE_TASKS_REFRESH_TOKEN;
-  if (env) return { refreshToken: env, email: googleAccount(), scopes: SCOPES, via: "env" };
+  if (env) return { refreshToken: env, email: googleAccount(), scopes: ENV_SCOPES, via: "env" };
   const link = state.google;
   if (!link?.refreshTokenEnc) return null;
   const refreshToken = await decryptToken(link.refreshTokenEnc);
   return { refreshToken, email: link.email, scopes: link.scopes, via: "vault" };
+}
+
+/**
+ * The credential for sending mail, or null until the in-app Connect has granted gmail.send.
+ * Always the vault link (even when GOOGLE_TASKS_REFRESH_TOKEN is set): only that flow asks
+ * for the Gmail scope, and it only accepts the configured account.
+ */
+export async function gmailAuthFor(state: Pick<AppState, "google">): Promise<GoogleAuth | null> {
+  if (!googleConfigured()) return null;
+  const link = state.google;
+  if (!link?.refreshTokenEnc || !link.scopes.includes(GMAIL_SEND_SCOPE)) return null;
+  return { refreshToken: await decryptToken(link.refreshTokenEnc), email: link.email, scopes: link.scopes, via: "vault" };
 }
 
 // ───────────────────────── access tokens ─────────────────────────

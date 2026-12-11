@@ -143,7 +143,8 @@ export async function proxy(req: NextRequest) {
 
   if (pathname.startsWith("/api/")) {
     // The bot's sync bearer must never reach the books; only a session or the daily cron may.
-    if (!pathname.startsWith("/api/accounting") && bearerMatchesSync(req)) return pass();
+    // Nor may it send customer email (Customers → Email blasts).
+    if (!pathname.startsWith("/api/accounting") && !pathname.startsWith("/api/email") && bearerMatchesSync(req)) return pass();
     if ((pathname === "/api/stripe/sync" || pathname === "/api/accounting/sync") && bearerMatchesCron(req)) return pass();
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }

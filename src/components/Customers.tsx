@@ -6,6 +6,8 @@ import { uid, useAsukaStore } from "@/lib/store";
 import { ago, localToday, tint } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
 import { at } from "@/lib/mount";
+import { EmailBlasts, useEmailInfo, useOptoutKeys } from "./EmailBlasts";
+import { splitEmails } from "@/lib/email/shared";
 
 type Store = ReturnType<typeof useAsukaStore>;
 
@@ -45,6 +47,12 @@ function fieldsOf(c: Customer): Fields {
 }
 
 export function Customers({ store }: { store: Store }) {
+  const [view, setView] = useState<"list" | "blasts">("list");
+  const email = useEmailInfo();
+  const optoutKeys = useOptoutKeys(store.customers);
+  const optedOut = new Set(email.info?.optouts || []);
+  /** The customer's addresses that unsubscribed from blasts. */
+  const unsubscribedOf = (c: Customer) => splitEmails(c.email).filter((e) => optedOut.has(optoutKeys.get(e) || ""));
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(store.customers[0]?.id ?? null);
   const [adding, setAdding] = useState(false);
@@ -128,7 +136,7 @@ export function Customers({ store }: { store: Store }) {
     <div style={{ display: "grid", gap: 16 }}>
       <div className="page-head" style={{ marginBottom: 0 }}>
         <h1 className="page-title">Customers</h1>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {view === "list" && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
             type="button"
             className="btn"
@@ -143,8 +151,15 @@ export function Customers({ store }: { store: Store }) {
           <button type="button" className="btn btn-primary" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
             {adding ? "Close" : "+ New customer"}
           </button>
-        </div>
+        </div>}
       </div>
+
+      <nav className="eb-subs" aria-label="Customers sections">
+        <button type="button" className="eb-sub" aria-current={view === "list" ? "page" : undefined} onClick={() => setView("list")}>Customers</button>
+        <button type="button" className="eb-sub" aria-current={view === "blasts" ? "page" : undefined} onClick={() => { setView("blasts"); void email.reload(); }}>Email blasts</button>
+      </nav>
+
+      {view === "blasts" ? <EmailBlasts customers={store.customers} email={email} /> : <>
 
       {adding && <CustomerForm title="New customer" initial={EMPTY} onSave={addCustomer} onCancel={() => setAdding(false)} />}
 
@@ -209,10 +224,11 @@ export function Customers({ store }: { store: Store }) {
           {!active ? (
             <p style={{ color: "var(--color-muted)", margin: 0 }}>Select a customer.</p>
           ) : (
-            <CustomerDetail key={active.id} customer={active} onPatch={(fn) => patch(active.id, fn)} onDelete={() => remove(active.id)} />
+            <CustomerDetail key={active.id} customer={active} unsubscribed={unsubscribedOf(active)} onEmailPrefs={() => void email.reload()} onPatch={(fn) => patch(active.id, fn)} onDelete={() => remove(active.id)} />
           )}
         </aside>
       </div>
+      </>}
     </div>
   );
 }
@@ -253,7 +269,21 @@ function CustomerForm({ title, initial, onSave, onCancel }: { title: string; ini
   );
 }
 
-function CustomerDetail({ customer, onPatch, onDelete }: { customer: Customer; onPatch: (fn: (c: Customer) => Partial<Customer>) => void; onDelete: () => void }) {
+function CustomerDetail({ customer, unsubscribed, onEmailPrefs, onPatch, onDelete }: { customer: Customer; unsubscribed: string[]; onEmailPrefs: () => void; onPatch: (fn: (c: Customer) => Partial<Customer>) => void; onDelete: () => void }) {
+  const [prefBusy, setPrefBusy] = useState(false);
+  const emails = splitEmails(customer.email);
+  /** Opt an address out of (or back into) email blasts — e.g. they asked on the phone. */
+  async function setOptout(address: string, out: boolean) {
+    if (!out && !window.confirm(`${address} unsubscribed from your email blasts. Only put them back if they asked you to. Re-subscribe?`)) return;
+    setPrefBusy(true);
+    try {
+      const res = await fetch(at("/api/email/optouts"), { method: out ? "POST" : "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: address }) });
+      if (!res.ok) window.alert(((await res.json().catch(() => ({}))) as { error?: string }).error || `Couldn't update (HTTP ${res.status})`);
+      onEmailPrefs();
+    } finally {
+      setPrefBusy(false);
+    }
+  }
   const [editing, setEditing] = useState(false);
   const [txOpen, setTxOpen] = useState(false);
   const [tx, setTx] = useState<{ amount: string; method: PaymentMethod; date: string; memo: string }>({ amount: "", method: "card", date: localToday(), memo: "" });
@@ -313,7 +343,21 @@ function CustomerDetail({ customer, onPatch, onDelete }: { customer: Customer; o
         <dt className="label" style={{ paddingTop: 2 }}>Phone</dt>
         <dd style={{ margin: 0, fontSize: 16 }}>{customer.phone ? <a href={`tel:${customer.phone.replace(/[^\d+]/g, "")}`} style={link}>{customer.phone}</a> : dash}</dd>
         <dt className="label" style={{ paddingTop: 2 }}>Email</dt>
-        <dd style={{ margin: 0, ...ellipsis }}>{customer.email ? <a href={`mailto:${customer.email}`} style={link}>{customer.email}</a> : dash}</dd>
+        <dd style={{ margin: 0, minWidth: 0 }}>
+          <div style={ellipsis}>{customer.email ? <a href={`mailto:${customer.email}`} style={link}>{customer.email}</a> : dash}</div>
+          {emails.map((e) => {
+            const off = unsubscribed.includes(e);
+            return (
+              <div key={e} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4, fontSize: 13 }}>
+                {off ? <span className="eb-badge">Unsubscribed from blasts</span> : <span style={{ color: "var(--color-muted)" }}>Gets email blasts</span>}
+                {emails.length > 1 && <span style={{ color: "var(--color-muted)" }}>{e}</span>}
+                <button type="button" className="btn btn-ghost" disabled={prefBusy} onClick={() => void setOptout(e, !off)} style={{ minHeight: 28, padding: "2px 8px", fontSize: 12 }}>
+                  {off ? "Re-subscribe" : "Unsubscribe"}
+                </button>
+              </div>
+            );
+          })}
+        </dd>
         <dt className="label" style={{ paddingTop: 2 }}>Website</dt>
         <dd style={{ margin: 0, ...ellipsis }}>{customer.website ? <a href={websiteHref(customer.website)} target="_blank" rel="noreferrer" style={link}>{customer.website}</a> : dash}</dd>
         <dt className="label" style={{ paddingTop: 2 }}>Address</dt>

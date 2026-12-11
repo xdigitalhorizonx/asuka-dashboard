@@ -1,0 +1,56 @@
+/* Customers → Email blasts. Mint is the Customers hue; pink is the brand action colour. */
+.eb-subs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--color-border); }
+.eb-sub { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--color-muted); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; min-height: 44px; }
+.eb-sub[aria-current="page"] { color: var(--color-text); border-bottom-color: var(--color-mint); }
+.eb-sub:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; border-radius: 8px; }
+
+.eb-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1180px) { .eb-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+
+.eb-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--color-border); }
+.eb-row > .label { padding-top: 11px; }
+@media (max-width: 520px) { .eb-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .eb-row > .label { padding-top: 0; } }
+
+.eb-to { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 44px; padding: 6px 8px; border-radius: var(--radius-input); border: 1px solid var(--color-border-strong); background: var(--color-field); cursor: text; max-height: 168px; overflow-y: auto; }
+.eb-to:focus-within { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.eb-to input { flex: 1 0 180px; min-width: 120px; border: 0; outline: 0; background: transparent; font: inherit; font-size: 16px; color: var(--color-text); padding: 6px 4px; }
+.eb-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 10px; border-radius: 999px; font-size: 13px; background: color-mix(in srgb, var(--color-mint) 9%, white); border: 1px solid color-mix(in srgb, var(--color-mint) 30%, white); }
+.eb-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eb-chip button { width: 22px; height: 22px; border: 0; border-radius: 999px; background: transparent; color: var(--color-muted); cursor: pointer; font-size: 15px; line-height: 1; flex-shrink: 0; }
+.eb-chip button:hover { background: color-mix(in srgb, var(--color-mint) 16%, white); color: var(--color-text); }
+.eb-chip.is-off { background: color-mix(in srgb, var(--color-danger) 7%, white); border-color: color-mix(in srgb, var(--color-danger) 30%, white); color: var(--color-danger); }
+.eb-chip.is-off span { text-decoration: line-through; }
+.eb-chip.is-more { padding-right: 10px; background: var(--color-surface); border-color: var(--color-border-strong); cursor: pointer; font: inherit; font-size: 13px; }
+
+.eb-code { width: 100%; min-height: 300px; resize: vertical; font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace; font-size: 13px; line-height: 1.55; tab-size: 2; white-space: pre; overflow: auto; }
+.eb-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.eb-tag { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 4px 9px; min-height: 30px; border-radius: 999px; border: 1px dashed color-mix(in srgb, var(--color-mint) 45%, white); background: var(--color-surface); color: var(--color-green); cursor: pointer; }
+.eb-tag:hover { background: color-mix(in srgb, var(--color-mint) 8%, white); }
+
+.eb-warn { margin: 0; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; background: color-mix(in srgb, var(--color-amber) 8%, white); border: 1px solid color-mix(in srgb, var(--color-amber) 28%, transparent); color: var(--color-text); }
+.eb-err { background: color-mix(in srgb, var(--color-danger) 8%, white); border-color: color-mix(in srgb, var(--color-danger) 32%, transparent); }
+.eb-ok { background: color-mix(in srgb, var(--color-green) 8%, white); border-color: color-mix(in srgb, var(--color-green) 30%, transparent); }
+
+/* The preview: an inbox-style header over the rendered message. */
+.eb-preview { position: sticky; top: 12px; }
+.eb-inbox { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--color-border); }
+.eb-avatar { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; font-weight: 700; color: var(--color-on-primary); background: linear-gradient(135deg, var(--color-primary-soft), color-mix(in srgb, var(--color-accent) 22%, white)); }
+.eb-subject { font-size: 17px; font-weight: 600; padding: 14px 16px 0; overflow-wrap: anywhere; }
+.eb-stage { padding: 14px; background: repeating-conic-gradient(color-mix(in srgb, var(--color-text) 3%, white) 0% 25%, white 0% 50%) 50% / 18px 18px; border-radius: 0 0 var(--radius-card) var(--radius-card); }
+.eb-frame { display: block; margin: 0 auto; width: 100%; border: 0; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgba(74, 45, 66, 0.08), 0 12px 30px -18px rgba(74, 45, 66, 0.35); transition: max-width 0.25s ease; }
+.eb-seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 999px; background: color-mix(in srgb, var(--color-text) 5%, white); }
+.eb-seg button { min-height: 32px; padding: 4px 12px; border: 0; border-radius: 999px; background: transparent; font: inherit; font-size: 13px; font-weight: 500; color: var(--color-muted); cursor: pointer; }
+.eb-seg button[aria-pressed="true"] { background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-control); }
+
+.eb-progress { height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--color-mint) 12%, white); overflow: hidden; }
+.eb-progress > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, color-mix(in srgb, var(--color-mint) 70%, white), var(--color-mint)); transition: width 0.3s ease; }
+
+.eb-confirm { padding: 16px; border-radius: 16px; border: 1px solid var(--color-primary-line); background: color-mix(in srgb, var(--color-primary-soft) 35%, white); display: grid; gap: 10px; }
+
+.eb-hist { display: grid; }
+.eb-hist-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--color-border); }
+.eb-stat { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.eb-results { display: grid; gap: 4px; margin: 4px 0 8px; max-height: 260px; overflow-y: auto; font-size: 13px; }
+.eb-results > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--color-surface); border: 1px solid var(--color-border); }
+
+.eb-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; padding: 2px 8px; border-radius: 999px; color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 8%, white); border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent); }
