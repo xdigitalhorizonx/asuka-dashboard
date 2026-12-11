@@ -183,6 +183,15 @@ Customers → **Email blasts**: write an HTML email, preview it, send it to cust
   before it goes out, so a retry, double click or second tab can never send it twice. Closing the tab
   mid-send leaves a **Resume** button in *Sent blasts*; failures show per address with **Retry failed**.
   Max 1,500 recipients a blast (Gmail Workspace sends about 2,000 a day).
+- **Attachments**: **📎 Attach files** or drop files on the composer — up to 10 files, 15 MB in
+  all (Gmail's 25 MB message cap after encoding); a note suggests a link past 5 MB. Programs and
+  scripts (.exe, .js, .bat…) are refused because Gmail blocks them. Files upload straight to Blob
+  storage (`/api/email/attachments/upload`, local dev: `POST /api/email/attachments`) at
+  `email/attachments/<id>/<name>`; the blast records them and every batch reads them back, so Resume,
+  Retry and Reuse send the same files. Sizes and names come from storage, never the browser. Big
+  attachments shrink the batch (≈25 MB uploaded to Gmail per request). Messages go out through
+  Gmail's upload form of `messages.send` (raw RFC 822, up to 35 MB). Removing a file from a draft
+  doesn't delete it from storage (a sent blast may still need it).
 - `/api/email/*` needs a board session: the Asuka bot's sync bearer is refused there (`proxy.ts`).
 - Tests: `npx tsx scripts/test-email.mts`.
 

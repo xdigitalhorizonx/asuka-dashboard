@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { readState } from "@/lib/server-state";
 import { googleAccount, googleStatus } from "@/lib/google";
 import { seller } from "@/lib/invoice/seller";
+import { storeMode } from "@/lib/blobstore";
 import { defaultFromName, footerAddress, listBlasts, listOptoutKeys, senderEmail } from "@/lib/email/server";
 
 export const runtime = "nodejs";
@@ -25,6 +26,8 @@ export async function GET() {
       sender: seller().name,
       footer: footerAddress(),
       optouts: [...optouts],
+      /** How the composer uploads attachments: "vercel" direct to Blob, "local" through the app (dev). */
+      storage: storeMode(),
       blasts,
     });
   } catch (err) {

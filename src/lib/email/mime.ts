@@ -1,7 +1,8 @@
 /**
- * One RFC 5322 message per recipient, for the Gmail API's users.messages.send (`raw`).
- * multipart/alternative: a text/plain twin first, the HTML second. Bodies are base64 so any
- * HTML (long lines, UTF-8, emoji) survives transport untouched. Pure functions — no I/O.
+ * One RFC 5322 message per recipient, for the Gmail API's users.messages.send.
+ * multipart/alternative: a text/plain twin first, the HTML second. With attachments, that
+ * goes inside multipart/mixed followed by the files. Bodies are base64 so any HTML (long
+ * lines, UTF-8, emoji) and any file survive transport untouched. Pure functions — no I/O.
  */
 
 /** Strip anything that could start a new header line (header injection). */
@@ -29,8 +30,16 @@ export function formatAddress(name: string, email: string): string {
   return `${shown} <${addr}>`;
 }
 
-function base64Lines(s: string): string {
-  return (Buffer.from(s, "utf8").toString("base64").match(/.{1,76}/g) || [""]).join("\r\n");
+function base64Lines(s: string | Buffer): string {
+  const b64 = (typeof s === "string" ? Buffer.from(s, "utf8") : s).toString("base64");
+  return (b64.match(/.{1,76}/g) || [""]).join("\r\n");
+}
+
+/** `filename="…"` for plain names; RFC 2231 `filename*=UTF-8''…` too when it has other characters. */
+function fileNameParams(name: string): string {
+  const v = oneLine(name).replace(/[\x00-\x1f]/g, "") || "attachment";
+  const ascii = v.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  return isAscii(v) && !/["\\]/.test(v) ? `filename="${ascii}"` : `filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(v)}`;
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", copy: "©", reg: "®", trade: "™" };
@@ -74,6 +83,14 @@ export interface OutgoingMessage {
   text: string;
   /** RFC 8058 one-click unsubscribe target; omitted for test sends to the owner. */
   unsubscribeUrl?: string;
+  /** Files every recipient gets. */
+  attachments?: MimeAttachment[];
+}
+
+export interface MimeAttachment {
+  name: string;
+  type: string;
+  data: Buffer;
 }
 
 /** The full message, CRLF line endings. `boundary` is injectable for tests. */
@@ -87,21 +104,39 @@ export function buildMime(m: OutgoingMessage, boundary = `dh-${crypto.randomUUID
     ...(m.unsubscribeUrl
       ? [`List-Unsubscribe: <${oneLine(m.unsubscribeUrl)}>`, "List-Unsubscribe-Post: List-Unsubscribe=One-Click"]
       : []),
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
   ];
-  return [
-    ...headers,
-    "",
-    `--${boundary}`,
+  const files = m.attachments || [];
+  const alt = files.length ? `${boundary}-alt` : boundary;
+  const alternative = [
+    `--${alt}`,
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
     base64Lines(m.text),
-    `--${boundary}`,
+    `--${alt}`,
     "Content-Type: text/html; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
     base64Lines(m.html),
+    `--${alt}--`,
+  ];
+  if (!files.length) {
+    return [...headers, `Content-Type: multipart/alternative; boundary="${boundary}"`, "", ...alternative, ""].join("\r\n");
+  }
+  const parts = files.flatMap((f) => {
+    const type = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i.test(f.type) ? f.type : "application/octet-stream";
+    const params = fileNameParams(f.name);
+    return [`--${boundary}`, `Content-Type: ${type}; ${params.replace("filename", "name")}`, `Content-Disposition: attachment; ${params}`, "Content-Transfer-Encoding: base64", "", base64Lines(f.data)];
+  });
+  return [
+    ...headers,
+    `Content-Type: multipart/mixed; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    `Content-Type: multipart/alternative; boundary="${alt}"`,
+    "",
+    ...alternative,
+    ...parts,
     `--${boundary}--`,
     "",
   ].join("\r\n");

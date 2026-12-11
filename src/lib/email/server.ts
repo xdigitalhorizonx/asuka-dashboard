@@ -19,7 +19,9 @@ import { ObjectExistsError, ROOT, deleteObjects, listObjects, putObject, randomI
 import { GoogleApiError, accessToken, googleAccount, type GoogleAuth } from "../google";
 import { MOUNT } from "../mount";
 import { seller } from "../invoice/seller";
-import { buildMime, gmailRaw, htmlToText } from "./mime";
+import { buildMime, htmlToText } from "./mime";
+import { loadAttachments } from "./attachments";
+import type { EmailAttachment } from "./attachments-shared";
 import { BATCH_SIZE, emailHash, fillMergeTags, footerHtml, footerText, withFooter, type MergeVars } from "./shared";
 
 const OPTOUTS = `${ROOT}/email/optouts/`;
@@ -130,6 +132,10 @@ export interface Blast {
   recipients: BlastRecipient[];
   /** Left out when the blast was created, with why (unsubscribed, duplicate, invalid). */
   skipped: { email: string; reason: string }[];
+  /** Files every recipient gets (absent on blasts from before attachments). */
+  attachments?: EmailAttachment[];
+  /** Recipients per send request; smaller when attachments are big. Absent = BATCH_SIZE. */
+  batchSize?: number;
 }
 
 export interface RecipientResult {
@@ -151,6 +157,8 @@ export interface BlastSummary {
   subject: string;
   fromName: string;
   html: string;
+  attachments: EmailAttachment[];
+  batchSize: number;
   total: number;
   batches: number;
   sent: number;
@@ -166,8 +174,12 @@ export interface BlastSummary {
 
 const pad = (n: number) => String(n).padStart(4, "0");
 
-export function batchCount(b: Pick<Blast, "recipients">): number {
-  return Math.ceil(b.recipients.length / BATCH_SIZE);
+export function batchSizeOf(b: Pick<Blast, "batchSize">): number {
+  return b.batchSize && b.batchSize > 0 ? Math.floor(b.batchSize) : BATCH_SIZE;
+}
+
+export function batchCount(b: Pick<Blast, "recipients" | "batchSize">): number {
+  return Math.ceil(b.recipients.length / batchSizeOf(b));
 }
 
 export async function createBlast(input: Omit<Blast, "id" | "createdAt">): Promise<Blast> {
@@ -213,6 +225,8 @@ async function summarize(id: string, objs: StoredObject[]): Promise<BlastSummary
     subject: blast.subject,
     fromName: blast.fromName,
     html: blast.html,
+    attachments: blast.attachments || [],
+    batchSize: batchSizeOf(blast),
     total: blast.recipients.length,
     batches: batchCount(blast),
     sent: results.filter((r) => r.status === "sent").length,
@@ -268,22 +282,23 @@ export async function renderFor(
   };
 }
 
-const GMAIL_SEND = () => process.env.GMAIL_SEND_URL || "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+/** The upload form of messages.send takes the raw message (up to 35 MB), so attachments fit. */
+const GMAIL_SEND = () => process.env.GMAIL_SEND_URL || "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media";
 /** Gmail allows ~2.5 sends/second per user; stay under it. */
 const MIN_GAP_MS = 450;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** One message out through Gmail. Retries once on rate limiting / a server hiccup, once on a stale token. */
 export async function sendViaGmail(auth: GoogleAuth, mime: string): Promise<string> {
-  const raw = gmailRaw(mime);
+  const raw = Buffer.from(mime, "utf8");
   let forceToken = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     let res: Response;
     try {
       res = await fetch(GMAIL_SEND(), {
         method: "POST",
-        headers: { Authorization: `Bearer ${await accessToken(auth, forceToken)}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ raw }),
+        headers: { Authorization: `Bearer ${await accessToken(auth, forceToken)}`, "Content-Type": "message/rfc822" },
+        body: raw,
         cache: "no-store",
       });
     } catch (err) {
@@ -321,8 +336,12 @@ export async function sendViaGmail(auth: GoogleAuth, mime: string): Promise<stri
  * who unsubscribed after the blast was created is not mailed.
  */
 export async function sendBatch(auth: GoogleAuth, blast: Blast, n: number): Promise<RecipientResult[]> {
-  const slice = blast.recipients.slice(n * BATCH_SIZE, (n + 1) * BATCH_SIZE);
+  const size = batchSizeOf(blast);
+  const slice = blast.recipients.slice(n * size, (n + 1) * size);
   if (!slice.length) throw new Error(`batch ${n} is out of range`);
+  // Read the files before claiming the batch: a missing one fails the request, and the batch
+  // stays unclaimed so Resume can send it once the problem is fixed.
+  const attachments = await loadAttachments(blast.attachments);
   try {
     await putObject(`${BLASTS}${blast.id}/lock-${pad(n)}.json`, JSON.stringify({ at: new Date().toISOString() }), { contentType: "application/json" });
   } catch (err) {
@@ -342,7 +361,7 @@ export async function sendBatch(auth: GoogleAuth, blast: Blast, n: number): Prom
     last = Date.now();
     try {
       const m = await renderFor(blast, r);
-      const mime = buildMime({ fromName: blast.fromName, fromEmail: blast.fromEmail, to: r.email, subject: m.subject, html: m.html, text: m.text, unsubscribeUrl: m.unsubscribeUrl });
+      const mime = buildMime({ fromName: blast.fromName, fromEmail: blast.fromEmail, to: r.email, subject: m.subject, html: m.html, text: m.text, unsubscribeUrl: m.unsubscribeUrl, attachments });
       results.push({ email: r.email, status: "sent", gmailId: await sendViaGmail(auth, mime) });
     } catch (err) {
       results.push({ email: r.email, status: "failed", error: err instanceof Error ? err.message : String(err) });
@@ -361,6 +380,8 @@ export function summarizeNew(blast: Blast): BlastSummary {
     subject: blast.subject,
     fromName: blast.fromName,
     html: blast.html,
+    attachments: blast.attachments || [],
+    batchSize: batchSizeOf(blast),
     total: blast.recipients.length,
     batches: batchCount(blast),
     sent: 0,

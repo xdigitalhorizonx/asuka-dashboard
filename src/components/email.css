@@ -54,3 +54,20 @@
 .eb-results > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--color-surface); border: 1px solid var(--color-border); }
 
 .eb-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; padding: 2px 8px; border-radius: 999px; color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 8%, white); border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent); }
+
+/* Attachments: chips in the composer, cards under the preview (like an inbox shows them). */
+.eb-dropping { outline: 2px dashed var(--color-accent); outline-offset: -6px; }
+.eb-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.eb-file { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 4px 6px 4px 6px; border-radius: 12px; border: 1px solid var(--color-border); background: var(--color-surface); font-size: 13px; }
+.eb-file > button { border: 0; background: transparent; font-size: 16px; line-height: 1; color: var(--color-muted); cursor: pointer; padding: 2px 6px; border-radius: 8px; }
+.eb-file > button:hover { color: var(--color-danger); }
+.eb-file.is-up { position: relative; padding-bottom: 8px; }
+.eb-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; color: var(--color-text); text-decoration: none; }
+a.eb-file-name:hover { text-decoration: underline; }
+.eb-file-size { color: var(--color-muted); font-size: 12px; white-space: nowrap; }
+.eb-file-bar { position: absolute; left: 8px; right: 8px; bottom: 3px; height: 3px; border-radius: 999px; background: color-mix(in srgb, var(--color-accent) 12%, white); overflow: hidden; }
+.eb-file-bar > span { display: block; height: 100%; background: var(--color-accent); transition: width 0.2s ease; }
+.eb-kind { flex-shrink: 0; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; padding: 3px 6px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; }
+.eb-attach-preview { margin: 10px auto 0; display: grid; gap: 6px; }
+.eb-attach-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.eb-attach-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px; border-radius: 10px; background: #fff; border: 1px solid var(--color-border); }

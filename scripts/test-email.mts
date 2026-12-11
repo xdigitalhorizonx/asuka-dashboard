@@ -26,6 +26,8 @@ delete process.env.BOARD_PUBLIC_ORIGIN;
 const shared = await import("../src/lib/email/shared.ts");
 const mime = await import("../src/lib/email/mime.ts");
 const server = await import("../src/lib/email/server.ts");
+const attach = await import("../src/lib/email/attachments.ts");
+const attachShared = await import("../src/lib/email/attachments-shared.ts");
 
 let passed = 0;
 const failed: string[] = [];
@@ -126,14 +128,60 @@ await test("unsubscribe links use the public address when BOARD_PUBLIC_ORIGIN is
   delete process.env.BOARD_PUBLIC_ORIGIN;
 });
 
+console.log("attachments");
+await test("a message with attachments: mixed wraps alternative, files intact, names encoded", () => {
+  const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x10, 0x80]);
+  const raw = mime.buildMime(
+    { fromName: "DH", fromEmail: "brandon@digitalhorizon.dev", to: "ana@x.com", subject: "Flyer", html: "<p>Hi</p>", text: "Hi", attachments: [{ name: "Winter flyer.pdf", type: "application/pdf", data: pdf }, { name: "Año nuevo.txt", type: "text/plain", data: Buffer.from("hola") }] },
+    "BOUND"
+  );
+  assert.match(raw, /\r\nContent-Type: multipart\/mixed; boundary="BOUND"\r\n/);
+  assert.match(raw, /\r\n--BOUND\r\nContent-Type: multipart\/alternative; boundary="BOUND-alt"\r\n/);
+  assert.equal(part(raw, "text/plain; charset"), "Hi");
+  assert.equal(part(raw, "text/html"), "<p>Hi</p>");
+  assert.match(raw, /Content-Type: application\/pdf; name="Winter flyer\.pdf"\r\nContent-Disposition: attachment; filename="Winter flyer\.pdf"\r\n/);
+  assert.match(raw, /Content-Disposition: attachment; filename="A_o nuevo\.txt"; filename\*=UTF-8''A%C3%B1o%20nuevo\.txt\r\n/);
+  const pdfB64 = /filename="Winter flyer\.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\n([^-]+)\r\n--/.exec(raw)![1];
+  assert.deepEqual(Buffer.from(pdfB64.replace(/\r\n/g, ""), "base64"), pdf, "binary bytes survive");
+  assert.ok(raw.endsWith("\r\n--BOUND--\r\n"));
+  assert.equal((raw.match(/--BOUND-alt--/g) || []).length, 1);
+});
+await test("no attachments → the same plain multipart/alternative message as before", () => {
+  const raw = mime.buildMime({ fromName: "DH", fromEmail: "a@b.co", to: "ana@x.com", subject: "s", html: "<p>x</p>", text: "x", attachments: [] }, "B");
+  assert.match(raw, /Content-Type: multipart\/alternative; boundary="B"/);
+  assert.ok(!raw.includes("multipart/mixed"));
+});
+await test("attachments are checked against storage: exists, allowed, within the limit", async () => {
+  const a = await attach.saveAttachment("AAAAAAAAAAAAAAA1", "Price list.pdf", Buffer.from("pdf bytes"), "application/pdf");
+  assert.deepEqual(a, { id: "AAAAAAAAAAAAAAA1", name: "Price list.pdf", size: 9, type: "application/pdf" });
+  // the browser's claimed size and name are ignored; storage is the truth
+  const [r] = await attach.resolveAttachments([{ id: a.id, name: "evil.exe", size: 1, type: "application/pdf" }]);
+  assert.equal(r.name, "Price list.pdf");
+  assert.equal(r.size, 9);
+  await assert.rejects(attach.resolveAttachments([{ id: "ZZZZZZZZZZZZZZZZ", name: "gone.pdf" }]), /isn't in storage/);
+  await assert.rejects(attach.resolveAttachments([{ id: "../../etc/passwd" }]), /invalid/);
+  await attach.saveAttachment("AAAAAAAAAAAAAAA2", "setup.exe", Buffer.from("MZ"), "");
+  await assert.rejects(attach.resolveAttachments([{ id: "AAAAAAAAAAAAAAA2" }]), /Gmail blocks/);
+  await attach.saveAttachment("AAAAAAAAAAAAAAA3", "big.bin", Buffer.alloc(attachShared.ATTACH_MAX_TOTAL), "");
+  await assert.rejects(attach.resolveAttachments([{ id: a.id }, { id: "AAAAAAAAAAAAAAA3" }]), /the limit is/);
+  assert.deepEqual(await attach.resolveAttachments(undefined), []);
+});
+await test("big attachments mean smaller send batches", () => {
+  assert.equal(attachShared.batchSizeFor(0), 10);
+  assert.equal(attachShared.batchSizeFor(100 * 1024), 10);
+  assert.equal(attachShared.batchSizeFor(5 * 1024 * 1024), 3);
+  assert.equal(attachShared.batchSizeFor(15 * 1024 * 1024), 1);
+});
+
 console.log("sending (stand-in Gmail on 127.0.0.1)");
-const sent: { auth: string; raw: string }[] = [];
+const sent: { auth: string; raw: string; type: string }[] = [];
 let tokenCalls = 0;
 let failNext = 0;
 const stub = http.createServer((req, res) => {
-  let body = "";
-  req.on("data", (c) => (body += c));
+  const chunks: Buffer[] = [];
+  req.on("data", (c: Buffer) => chunks.push(c));
   req.on("end", () => {
+    const body = Buffer.concat(chunks).toString("utf8");
     if (req.url === "/token") {
       tokenCalls++;
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ access_token: "at-1", expires_in: 3600 }));
@@ -144,8 +192,8 @@ const stub = http.createServer((req, res) => {
       res.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { message: "Invalid To header" } }));
       return;
     }
-    const raw = Buffer.from((JSON.parse(body) as { raw: string }).raw, "base64url").toString("utf8");
-    sent.push({ auth: String(req.headers.authorization), raw });
+    // The upload form of messages.send: the raw RFC 822 message is the request body.
+    sent.push({ auth: String(req.headers.authorization), raw: body, type: String(req.headers["content-type"]) });
     res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id: `g${sent.length}` }));
   });
 });
@@ -171,6 +219,7 @@ await test("a 12-person blast sends 10 + 2, one message per person, personalized
   assert.equal(sent.length, 11);
   for (const m of sent) {
     assert.equal(m.auth, "Bearer at-1");
+    assert.equal(m.type, "message/rfc822");
     assert.equal((m.raw.match(/\r\nTo: /g) || []).length, 1);
   }
   assert.ok(!sent.some((m) => m.raw.includes("To: p3@example.com")));
@@ -207,6 +256,33 @@ await test("a Gmail refusal is recorded per person and the rest still go", async
   assert.equal(r[0].status, "failed");
   assert.match(r[0].error!, /Invalid To header/);
   assert.deepEqual(r.slice(1).map((x) => x.status), ["sent", "sent"]);
+});
+
+await test("a blast with an attachment: every person gets the file; batch size follows its size", async () => {
+  const before = sent.length;
+  const file = await attach.saveAttachment("BBBBBBBBBBBBBBB1", "Spring flyer.pdf", Buffer.from("%PDF-1.7 flyer"), "application/pdf");
+  const b = await server.createBlast({ fromName: "DH", fromEmail: "brandon@digitalhorizon.dev", subject: "Flyer", html: "<p>See attached</p>", footerAddress: "", unsubscribeBase: "https://dh.dev/u", recipients: people.slice(8, 11), skipped: [], attachments: [file], batchSize: 2 });
+  assert.equal(server.batchCount(b), 2);
+  const s0 = await server.sendBatch(auth, b, 0);
+  const s1 = await server.sendBatch(auth, b, 1);
+  assert.deepEqual([...s0, ...s1].map((x) => x.status), ["sent", "sent", "sent"]);
+  const mine = sent.slice(before);
+  assert.equal(mine.length, 3);
+  for (const m of mine) {
+    assert.match(m.raw, /Content-Disposition: attachment; filename="Spring flyer\.pdf"/);
+    assert.ok(m.raw.includes(Buffer.from("%PDF-1.7 flyer").toString("base64")));
+    assert.equal((m.raw.match(/\r\nTo: /g) || []).length, 1);
+  }
+  const summary = (await server.readBlast(b.id))!.summary;
+  assert.equal(summary.batchSize, 2);
+  assert.deepEqual(summary.attachments.map((a) => a.name), ["Spring flyer.pdf"]);
+});
+await test("a missing attachment stops the batch before it is claimed, so it can be resumed", async () => {
+  const b = await server.createBlast({ fromName: "DH", fromEmail: "brandon@digitalhorizon.dev", subject: "s", html: "<p>x</p>", footerAddress: "", unsubscribeBase: "https://dh.dev/u", recipients: people.slice(0, 1), skipped: [], attachments: [{ id: "CCCCCCCCCCCCCCC1", name: "lost.pdf", size: 3, type: "application/pdf" }] });
+  const before = sent.length;
+  await assert.rejects(server.sendBatch(auth, b, 0), /missing from storage/);
+  assert.equal(sent.length, before, "nothing sent");
+  assert.deepEqual((await server.readBlast(b.id))!.summary.claimed, [], "batch not claimed");
 });
 
 stub.close();

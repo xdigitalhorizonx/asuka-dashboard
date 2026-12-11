@@ -6,6 +6,8 @@ import type { Customer } from "@/lib/types";
 import type { BlastSummary, RecipientResult } from "@/lib/email/server";
 import { BATCH_SIZE, MAX_RECIPIENTS, blastAddressesOf, emailHash, fillMergeTags, footerHtml, isEmail, normalizeEmail, usesMergeTags, withFooter, type MergeVars } from "@/lib/email/shared";
 import { at } from "@/lib/mount";
+import { ATTACH_MAX_FILES, ATTACH_MAX_TOTAL, ATTACH_WARN_TOTAL, blockedReason, fmtBytes, isAttachId, type EmailAttachment } from "@/lib/email/attachments-shared";
+import { uploadAttachment } from "@/lib/email/attachments-client";
 import { haptic } from "@/lib/haptics";
 import { tint } from "@/lib/crm";
 
@@ -18,6 +20,7 @@ export interface EmailInfo {
   footer: { address: string; complete: boolean };
   optouts: string[];
   blasts: BlastSummary[];
+  storage: "vercel" | "local" | "none";
 }
 
 /** Board-wide email info (Gmail link, opt-outs, history). Shared by the Customers list and the composer. */
@@ -66,15 +69,38 @@ interface Draft {
   subject: string;
   html: string;
   to: string[];
+  attachments: EmailAttachment[];
 }
-const EMPTY_DRAFT: Draft = { fromName: "", subject: "", html: "", to: [] };
+const EMPTY_DRAFT: Draft = { fromName: "", subject: "", html: "", to: [], attachments: [] };
+
+function cleanAttachments(raw: unknown): EmailAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((a): a is EmailAttachment => !!a && typeof a === "object" && isAttachId(String((a as EmailAttachment).id)) && typeof (a as EmailAttachment).name === "string")
+    .map((a) => ({ id: a.id, name: a.name, size: Number(a.size) || 0, type: String(a.type || "application/octet-stream") }))
+    .slice(0, ATTACH_MAX_FILES);
+}
+
+/** A short badge for a file's kind, shown on attachment chips and in the preview. */
+function fileKind(name: string): { tag: string; hue: string } {
+  const ext = name.toLowerCase().split(".").pop() || "";
+  if (ext === "pdf") return { tag: "PDF", hue: "var(--color-danger)" };
+  if (["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].includes(ext)) return { tag: "IMG", hue: "var(--color-accent)" };
+  if (["doc", "docx", "rtf", "txt", "odt"].includes(ext)) return { tag: "DOC", hue: "var(--color-sky)" };
+  if (["xls", "xlsx", "csv", "ods"].includes(ext)) return { tag: "XLS", hue: "var(--color-green)" };
+  if (["ppt", "pptx", "key", "odp"].includes(ext)) return { tag: "PPT", hue: "var(--color-amber)" };
+  if (["zip", "rar", "7z"].includes(ext)) return { tag: "ZIP", hue: "var(--color-muted)" };
+  return { tag: ext.slice(0, 4).toUpperCase() || "FILE", hue: "var(--color-muted)" };
+}
+
+type Upload = { key: string; name: string; size: number; progress: number };
 
 function loadDraft(): Draft {
   if (typeof window === "undefined") return EMPTY_DRAFT;
   try {
     const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null") as Partial<Draft> | null;
     if (!d) return EMPTY_DRAFT;
-    return { fromName: String(d.fromName || ""), subject: String(d.subject || ""), html: String(d.html || ""), to: Array.isArray(d.to) ? d.to.map(String).filter(isEmail) : [] };
+    return { fromName: String(d.fromName || ""), subject: String(d.subject || ""), html: String(d.html || ""), to: Array.isArray(d.to) ? d.to.map(String).filter(isEmail) : [], attachments: cleanAttachments(d.attachments) };
   } catch {
     return EMPTY_DRAFT;
   }
@@ -89,7 +115,7 @@ function fmtWhen(iso: string): string {
   return d.toLocaleString([], { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-type Sending = { blastId: string; subject: string; total: number; batches: number; doneBatches: number; results: RecipientResult[]; error?: string };
+type Sending = { blastId: string; subject: string; total: number; batches: number; batchSize: number; doneBatches: number; results: RecipientResult[]; error?: string };
 
 export function EmailBlasts({ customers, email }: { customers: Customer[]; email: ReturnType<typeof useEmailInfo> }) {
   const { info, error: loadError, reload } = email;
@@ -108,6 +134,9 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
   const htmlRef = useRef<HTMLTextAreaElement>(null);
   const toInput = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const attachRef = useRef<HTMLInputElement>(null);
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [dropping, setDropping] = useState(false);
 
   useEffect(() => {
     try {
@@ -192,6 +221,47 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
     setNotice({ text: `Loaded ${f.name}.`, tone: "ok" });
   }
 
+  // ── attachments ──
+  async function addFiles(list: File[]) {
+    if (!list.length) return;
+    const problems: string[] = [];
+    let count = draft.attachments.length + uploads.length;
+    let total = attachBytes + uploads.reduce((t, u) => t + u.size, 0);
+    const accepted: { file: File; key: string }[] = [];
+    for (const f of list) {
+      const blocked = blockedReason(f.name);
+      if (blocked) problems.push(`“${f.name}”: ${blocked}.`);
+      else if (!f.size) problems.push(`“${f.name}” is empty.`);
+      else if (count >= ATTACH_MAX_FILES) problems.push(`“${f.name}”: at most ${ATTACH_MAX_FILES} attachments.`);
+      else if (total + f.size > ATTACH_MAX_TOTAL) problems.push(`“${f.name}” (${fmtBytes(f.size)}) would go past the ${fmtBytes(ATTACH_MAX_TOTAL)} limit — share a link to big files instead.`);
+      else {
+        count++;
+        total += f.size;
+        accepted.push({ file: f, key: `${Date.now()}-${Math.random().toString(36).slice(2)}` });
+      }
+    }
+    if (problems.length) setNotice({ text: problems.join(" "), tone: "err" });
+    if (!accepted.length) return;
+    setUploads((u) => [...u, ...accepted.map(({ file, key }) => ({ key, name: file.name, size: file.size, progress: 0 }))]);
+    const failures: string[] = [];
+    await Promise.all(
+      accepted.map(async ({ file, key }) => {
+        try {
+          const a = await uploadAttachment(file, info?.storage || "none", (progress) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, progress } : x))));
+          setDraft((d) => ({ ...d, attachments: [...d.attachments, a] }));
+        } catch (err) {
+          failures.push(`“${file.name}” didn't upload: ${err instanceof Error ? err.message : "error"}.`);
+        } finally {
+          setUploads((u) => u.filter((x) => x.key !== key));
+        }
+      })
+    );
+    if (failures.length) setNotice({ text: [...problems, ...failures].join(" "), tone: "err" });
+    else haptic("save");
+  }
+
+  const removeAttachment = (id: string) => setDraft((d) => ({ ...d, attachments: d.attachments.filter((a) => a.id !== id) }));
+
   // ── preview ──
   const previewTarget = previewAs && draft.to.includes(previewAs) ? previewAs : draft.to[0] || "";
   const fallbackEmail = previewTarget || info?.fromEmail || "";
@@ -216,12 +286,15 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
   if (/src\s*=\s*["']http:\/\//i.test(draft.html)) warnings.push("Some images use http:// — many email apps only load https:// images.");
 
   const gmailReady = !!info?.gmail.ready;
-  const canSend = gmailReady && !!draft.subject.trim() && !!draft.html.trim() && draft.to.length > 0;
+  const attachBytes = draft.attachments.reduce((t, a) => t + a.size, 0);
+  const uploading = uploads.length > 0;
+  const canSend = gmailReady && !!draft.subject.trim() && !!draft.html.trim() && draft.to.length > 0 && !uploading;
   const inFlight = !!sending && sending.doneBatches < sending.batches && !sending.error;
 
   // ── send ──
-  async function runBatches(blastId: string, subject: string, total: number, batches: number, todo: number[], prior: RecipientResult[] = []) {
-    const st: Sending = { blastId, subject, total, batches, doneBatches: batches - todo.length, results: [...prior] };
+  async function runBatches(b: Pick<BlastSummary, "id" | "subject" | "total" | "batches" | "batchSize">, todo: number[], prior: RecipientResult[] = []) {
+    const { id: blastId, subject, total, batches } = b;
+    const st: Sending = { blastId, subject, total, batches, batchSize: b.batchSize || BATCH_SIZE, doneBatches: batches - todo.length, results: [...prior] };
     setSending({ ...st });
     for (const n of todo) {
       try {
@@ -257,7 +330,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
       const res = await fetch(at("/api/email/blasts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject: draft.subject, html: draft.html, fromName: draft.fromName, recipients: draft.to }),
+        body: JSON.stringify({ subject: draft.subject, html: draft.html, fromName: draft.fromName, recipients: draft.to, attachments: draft.attachments }),
       });
       const j = (await res.json()) as { blast?: BlastSummary; error?: string };
       if (!res.ok || !j.blast) {
@@ -266,7 +339,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
       }
       setBusy(null);
       const b = j.blast;
-      const st = await runBatches(b.id, b.subject, b.total, b.batches, Array.from({ length: b.batches }, (_, i) => i));
+      const st = await runBatches(b, Array.from({ length: b.batches }, (_, i) => i));
       if (!st.error) {
         const sent = st.results.filter((r) => r.status === "sent").length;
         const failed = st.results.filter((r) => r.status === "failed").length;
@@ -293,7 +366,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
     const todo = Array.from({ length: b.batches }, (_, i) => i).filter((i) => !b.claimed.includes(i));
     if (!todo.length) return;
     setNotice(null);
-    const st = await runBatches(b.id, b.subject, b.total, b.batches, todo, b.results);
+    const st = await runBatches(b, todo, b.results);
     if (!st.error) setNotice({ text: `Finished “${b.subject}”.`, tone: "ok" });
   }
 
@@ -304,7 +377,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
       const res = await fetch(at("/api/email/test"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject: draft.subject, html: draft.html, fromName: draft.fromName, as: previewTarget ? vars : undefined }),
+        body: JSON.stringify({ subject: draft.subject, html: draft.html, fromName: draft.fromName, as: previewTarget ? vars : undefined, attachments: draft.attachments }),
       });
       const j = (await res.json()) as { to?: string; error?: string };
       setNotice(res.ok ? { text: `Test sent to ${j.to}${previewTarget ? `, filled in as ${previewTarget}` : ""}. Check that inbox.`, tone: "ok" } : { text: j.error || `Test failed (HTTP ${res.status})`, tone: "err" });
@@ -317,7 +390,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
   }
 
   function reuse(b: BlastSummary, recipients?: string[]) {
-    setDraft({ fromName: b.fromName === info?.fromName ? "" : b.fromName, subject: b.subject, html: b.html, to: recipients ?? draft.to });
+    setDraft({ fromName: b.fromName === info?.fromName ? "" : b.fromName, subject: b.subject, html: b.html, to: recipients ?? draft.to, attachments: b.attachments || [] });
     setNotice({ text: recipients ? `Loaded “${b.subject}” with the ${recipients.length} address${recipients.length === 1 ? "" : "es"} that failed.` : `Loaded “${b.subject}” into the composer.`, tone: "ok" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -366,7 +439,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
           <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "baseline" }}>
             <strong style={{ minWidth: 0, overflowWrap: "anywhere" }}>{inFlight ? "Sending" : sending.error ? "Paused" : "Sent"} “{sending.subject}”</strong>
             <span className="label">
-              {sending.results.filter((r) => r.status === "sent").length} sent · {sending.results.filter((r) => r.status === "failed").length} failed · {Math.min(sending.total, sending.doneBatches * BATCH_SIZE)}/{sending.total}
+              {sending.results.filter((r) => r.status === "sent").length} sent · {sending.results.filter((r) => r.status === "failed").length} failed · {Math.min(sending.total, sending.doneBatches * sending.batchSize)}/{sending.total}
             </span>
           </div>
           <div className="eb-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><div style={{ width: `${progress}%` }} /></div>
@@ -379,7 +452,26 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
 
       <div className="eb-grid">
         {/* ───────── composer ───────── */}
-        <section className="card" style={{ padding: "6px 18px 18px" }} aria-label="Compose email blast">
+        <section
+          className={`card${dropping ? " eb-dropping" : ""}`}
+          style={{ padding: "6px 18px 18px" }}
+          aria-label="Compose email blast"
+          onDragOver={(e) => {
+            if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            if (!dropping) setDropping(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files.length) return;
+            e.preventDefault();
+            setDropping(false);
+            void addFiles(Array.from(e.dataTransfer.files));
+          }}
+        >
           <div className="eb-row">
             <span className="label">From</span>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", minWidth: 0 }}>
@@ -514,8 +606,51 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
             )}
           </div>
 
+          <div className="eb-row">
+            <span className="label">Attach</span>
+            <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
+              {(draft.attachments.length > 0 || uploads.length > 0) && (
+                <div className="eb-files">
+                  {draft.attachments.map((a) => {
+                    const k = fileKind(a.name);
+                    return (
+                      <span key={a.id} className="eb-file" title={`${a.name} · ${fmtBytes(a.size)}`}>
+                        <span className="eb-kind" style={{ color: k.hue, background: tint(k.hue, 10) }}>{k.tag}</span>
+                        <a href={at(`/api/email/attachments/${a.id}`)} className="eb-file-name" download>{a.name}</a>
+                        <span className="eb-file-size">{fmtBytes(a.size)}</span>
+                        <button type="button" aria-label={`Remove ${a.name}`} onClick={() => removeAttachment(a.id)} disabled={inFlight}>×</button>
+                      </span>
+                    );
+                  })}
+                  {uploads.map((u) => (
+                    <span key={u.key} className="eb-file is-up" aria-live="polite">
+                      <span className="eb-kind" style={{ color: "var(--color-muted)" }}>{u.progress}%</span>
+                      <span className="eb-file-name">{u.name}</span>
+                      <span className="eb-file-bar"><span style={{ width: `${Math.max(4, u.progress)}%` }} /></span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button type="button" className="btn" onClick={() => attachRef.current?.click()} disabled={inFlight || info?.storage === "none" || draft.attachments.length + uploads.length >= ATTACH_MAX_FILES}>
+                  📎 Attach files
+                </button>
+                <input ref={attachRef} type="file" multiple hidden onChange={(e) => { void addFiles(Array.from(e.target.files || [])); e.target.value = ""; }} />
+                <span style={{ fontSize: 13, color: "var(--color-muted)" }}>
+                  {info?.storage === "none" ? "File storage isn't set up on this deployment." : "or drop files anywhere on this card"}
+                </span>
+                {draft.attachments.length > 0 && (
+                  <span className="label" style={{ marginLeft: "auto" }}>{fmtBytes(attachBytes)} of {fmtBytes(ATTACH_MAX_TOTAL)}</span>
+                )}
+              </div>
+              {attachBytes > ATTACH_WARN_TOTAL && (
+                <p className="eb-warn">{fmtBytes(attachBytes)} of attachments goes to every person. Big emails send slower, fill inboxes and are likelier to bounce — for large files, a link is kinder.</p>
+              )}
+            </div>
+          </div>
+
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16, alignItems: "center" }}>
-            <button type="button" className="btn" disabled={!gmailReady || !draft.subject.trim() || !draft.html.trim() || busy !== null || inFlight} onClick={sendTest} aria-busy={busy === "test"} title={`Send one copy, marked [TEST], to ${info?.fromEmail || "yourself"}`}>
+            <button type="button" className="btn" disabled={!gmailReady || !draft.subject.trim() || !draft.html.trim() || busy !== null || inFlight || uploading} onClick={sendTest} aria-busy={busy === "test"} title={`Send one copy, marked [TEST], to ${info?.fromEmail || "yourself"}`}>
               {busy === "test" ? "Sending test…" : "Send test to me"}
             </button>
             <button
@@ -535,6 +670,7 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
               <strong>Send “{draft.subject.trim()}” to {draft.to.length - offInTo} {draft.to.length - offInTo === 1 ? "person" : "people"}?</strong>
               <span style={{ color: "var(--color-muted)", lineHeight: 1.5, fontSize: 14 }}>
                 From {fromName} &lt;{info?.fromEmail}&gt;. Each person gets their own email, addressed only to them — nobody sees anyone else&apos;s address.
+                {draft.attachments.length > 0 && ` Each email carries ${draft.attachments.length === 1 ? `“${draft.attachments[0].name}”` : `${draft.attachments.length} attachments`} (${fmtBytes(attachBytes)}).`}
                 {offInTo > 0 && ` ${offInTo} unsubscribed ${offInTo === 1 ? "address is" : "addresses are"} skipped.`} This can&apos;t be undone.
               </span>
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
@@ -584,6 +720,25 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
                 if (doc) setFrameH(Math.min(1400, Math.max(420, doc.documentElement.scrollHeight + 4)));
               }}
             />
+            {draft.attachments.length > 0 && (
+              <div className="eb-attach-preview" style={{ maxWidth: device === "phone" ? 375 : "100%" }} aria-label="Attachments in this email">
+                <div className="label" style={{ fontSize: 11 }}>{draft.attachments.length} attachment{draft.attachments.length === 1 ? "" : "s"}</div>
+                <div className="eb-attach-cards">
+                  {draft.attachments.map((a) => {
+                    const k = fileKind(a.name);
+                    return (
+                      <div key={a.id} className="eb-attach-card">
+                        <span className="eb-kind" style={{ color: k.hue, background: tint(k.hue, 10) }}>{k.tag}</span>
+                        <span style={{ minWidth: 0 }}>
+                          <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, fontWeight: 500 }}>{a.name}</span>
+                          <span style={{ fontSize: 12, color: "var(--color-muted)" }}>{fmtBytes(a.size)}</span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </section>
       </div>
@@ -616,7 +771,8 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
                         <span className="eb-stat" style={{ color: "var(--color-green)", background: tint("var(--color-green)", 9) }}>{b.sent} sent</span>
                         {b.failed > 0 && <span className="eb-stat" style={{ color: "var(--color-danger)", background: tint("var(--color-danger)", 9) }}>{b.failed} failed</span>}
                         {b.unsubscribed + b.skipped.length > 0 && <span className="eb-stat" style={{ color: "var(--color-muted)", background: tint("var(--color-muted)", 9) }}>{b.unsubscribed + b.skipped.length} skipped</span>}
-                        {unfinished && <span className="eb-stat" style={{ color: "var(--color-amber)", background: tint("var(--color-amber)", 10) }}>{b.total - Math.min(b.total, b.claimed.length * BATCH_SIZE)} not sent yet</span>}
+                        {unfinished && <span className="eb-stat" style={{ color: "var(--color-amber)", background: tint("var(--color-amber)", 10) }}>{b.total - Math.min(b.total, b.claimed.length * (b.batchSize || BATCH_SIZE))} not sent yet</span>}
+                        {(b.attachments || []).length > 0 && <span className="eb-stat" style={{ color: "var(--color-accent)", background: tint("var(--color-accent)", 9) }} title={(b.attachments || []).map((a) => a.name).join(", ")}>📎 {(b.attachments || []).length}</span>}
                       </span>
                     </button>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
@@ -629,7 +785,8 @@ export function EmailBlasts({ customers, email }: { customers: Customer[]; email
                     <div style={{ paddingBottom: 12 }}>
                       <p style={{ margin: "0 0 6px", fontSize: 13, color: "var(--color-muted)" }}>
                         From {b.fromName} · {b.total} recipient{b.total === 1 ? "" : "s"}
-                        {stuck > 0 && ` · ${stuck * BATCH_SIZE > b.total ? "some" : `up to ${stuck * BATCH_SIZE}`} were being sent when the connection dropped — check the Sent folder for those`}
+                        {(b.attachments || []).length > 0 && ` · attached: ${(b.attachments || []).map((a) => a.name).join(", ")}`}
+                        {stuck > 0 && ` · ${stuck * (b.batchSize || BATCH_SIZE) > b.total ? "some" : `up to ${stuck * (b.batchSize || BATCH_SIZE)}`} were being sent when the connection dropped — check the Sent folder for those`}
                       </p>
                       <div className="eb-results">
                         {b.results.map((r, i) => (

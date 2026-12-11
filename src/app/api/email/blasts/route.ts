@@ -3,20 +3,22 @@ import { readState } from "@/lib/server-state";
 import { gmailAuthFor } from "@/lib/google";
 import { createBlast, defaultFromName, footerAddress, listOptoutKeys, optoutKey, senderEmail, summarizeNew, unsubscribeBase, type BlastRecipient } from "@/lib/email/server";
 import { MAX_RECIPIENTS, blastAddressesOf, isEmail, normalizeEmail } from "@/lib/email/shared";
+import { AttachmentError, resolveAttachments } from "@/lib/email/attachments";
+import { batchSizeFor } from "@/lib/email/attachments-shared";
 import { requestOrigin } from "../../google/oauth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/email/blasts { subject, html, fromName?, recipients: string[] } — freeze a blast:
+ * POST /api/email/blasts { subject, html, fromName?, recipients: string[], attachments? } — freeze a blast:
  * the server de-duplicates the addresses, drops anyone who unsubscribed, looks each address up
  * on the Customers tab for the merge tags, and stores the result. Nothing is sent yet; the
  * board then sends it batch by batch through /api/email/blasts/<id>/send.
  */
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { subject?: string; html?: string; fromName?: string; recipients?: unknown };
+    const body = (await req.json()) as { subject?: string; html?: string; fromName?: string; recipients?: unknown; attachments?: unknown };
     const subject = (body.subject || "").replace(/[\r\n]+/g, " ").trim();
     const html = body.html || "";
     if (!subject) return NextResponse.json({ error: "Add a subject" }, { status: 400 });
@@ -58,6 +60,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `That's ${recipients.length} recipients — Gmail allows about 2,000 a day, so send at most ${MAX_RECIPIENTS} per blast` }, { status: 400 });
     }
 
+    let attachments;
+    try {
+      attachments = await resolveAttachments(body.attachments);
+    } catch (err) {
+      if (err instanceof AttachmentError) return NextResponse.json({ error: err.message }, { status: 400 });
+      throw err;
+    }
+
     const blast = await createBlast({
       fromName: (body.fromName || "").replace(/[\r\n]+/g, " ").trim() || defaultFromName(),
       fromEmail: senderEmail(),
@@ -67,6 +77,7 @@ export async function POST(req: Request) {
       unsubscribeBase: unsubscribeBase(requestOrigin(req)),
       recipients,
       skipped,
+      ...(attachments.length ? { attachments, batchSize: batchSizeFor(attachments.reduce((s, a) => s + a.size, 0)) } : {}),
     });
     return NextResponse.json({ blast: summarizeNew(blast) });
   } catch (err) {
