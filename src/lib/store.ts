@@ -329,6 +329,18 @@ export function useAsukaStore() {
     },
     [optimistic, reminderCall]
   );
+  /** Edit a reminder in place: the same upsert the server already uses, so Google Tasks gets patched, not duplicated. */
+  const updateReminder = useCallback(
+    (id: string, patch: Pick<Reminder, "title" | "notes" | "dueAt" | "time" | "priority">) => {
+      const cur = stateRef.current.reminders.find((r) => r.id === id);
+      if (!cur) return;
+      const next: Reminder = { ...cur, ...patch };
+      if (!patch.time) delete next.time;
+      optimistic((rs) => rs.map((r) => (r.id === id ? next : r)));
+      void reminderCall({ action: "upsert", reminder: next });
+    },
+    [optimistic, reminderCall]
+  );
   const toggleReminder = useCallback(
     (id: string) => {
       const cur = stateRef.current.reminders.find((r) => r.id === id);
@@ -419,6 +431,7 @@ export function useAsukaStore() {
     google,
     disconnectGoogle,
     addReminder,
+    updateReminder,
     toggleReminder,
     removeReminder,
     migrateVaultReminders,

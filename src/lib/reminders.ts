@@ -150,8 +150,10 @@ export async function listReminders(state: AppState): Promise<RemindersView> {
 
 export async function upsertReminder(state: AppState, r: Reminder): Promise<{ state: AppState; reminder: Reminder }> {
   if (!googleConnected(state)) {
-    const others = state.reminders.filter((x) => x.id !== r.id);
-    return { state: { ...state, reminders: [r, ...others] }, reminder: r };
+    // an edit keeps its place in the list; only a new reminder goes on top
+    const exists = state.reminders.some((x) => x.id === r.id);
+    const reminders = exists ? state.reminders.map((x) => (x.id === r.id ? r : x)) : [r, ...state.reminders];
+    return { state: { ...state, reminders }, reminder: r };
   }
   return upsertGoogle(await requireAuth(state), state, r);
 }

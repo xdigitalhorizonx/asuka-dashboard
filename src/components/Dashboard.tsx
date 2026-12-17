@@ -525,24 +525,85 @@ function Reminders({ store, notice, dismissNotice }: { store: Store; notice: str
         )}
         {list.length === 0 && <p style={{ color: "var(--color-muted)" }}>No reminders in this filter.</p>}
         {list.map((r) => (
-          <div key={r.id} className="card" style={{ padding: 14, marginBottom: 8, display: "flex", gap: 12, alignItems: "flex-start", opacity: r.done ? 0.5 : 1 }}>
-            <button
-              onClick={() => store.toggleReminder(r.id)}
-              style={{ width: 18, height: 18, marginTop: 2, borderRadius: 4, border: `1.5px solid ${priColor(r.priority)}`, background: r.done ? priColor(r.priority) : "transparent", cursor: "pointer", flexShrink: 0 }}
-              aria-label={r.done ? "Undo" : "Done"}
-            />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <span style={{ fontWeight: 500 }}>{r.title}</span>
-                <span style={{ fontSize: 12, fontWeight: 500, color: priColor(r.priority) }}>{PRI_LABEL[r.priority]}</span>
-                <span style={{ fontSize: 12, fontWeight: 500, color: "var(--color-muted)" }}>{r.source.toUpperCase()}</span>
-              </div>
-              {r.notes && <p style={{ marginTop: 4, fontSize: 13, color: "var(--color-muted)" }}>{r.notes}</p>}
-              <p style={{ marginTop: 6, fontSize: 13, color: r.dueAt ? "var(--color-accent)" : "var(--color-muted)" }}>{r.dueAt || "no date"}{r.time ? ` · ${r.time}` : ""}</p>
-            </div>
-            <button type="button" onClick={() => store.removeReminder(r.id)} className="btn btn-danger" style={{ flexShrink: 0 }}>Remove</button>
-          </div>
+          <ReminderRow key={r.id} r={r} store={store} />
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** One reminder: read view with Edit / Remove, or an in-place editor for every field the new-reminder form has. */
+function ReminderRow({ r, store }: { r: Reminder; store: Store }) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(r.title);
+  const [notes, setNotes] = useState(r.notes);
+  const [dueAt, setDueAt] = useState(r.dueAt);
+  const [time, setTime] = useState(r.time ?? "");
+  const [priority, setPriority] = useState<ReminderPriority>(r.priority);
+
+  function open() {
+    // start from what is on screen now, not from an older edit that was cancelled
+    setTitle(r.title);
+    setNotes(r.notes);
+    setDueAt(r.dueAt);
+    setTime(r.time ?? "");
+    setPriority(r.priority);
+    setEditing(true);
+  }
+  function save() {
+    if (!title.trim()) return;
+    store.updateReminder(r.id, { title: title.trim(), notes, dueAt, time: time || undefined, priority });
+    setEditing(false);
+    haptic("save");
+  }
+
+  if (editing) {
+    return (
+      <form
+        className="card"
+        style={{ padding: 14, marginBottom: 8, display: "grid", gap: 10, borderColor: "var(--color-primary-line)" }}
+        aria-label={`Edit reminder: ${r.title}`}
+        onSubmit={(e) => { e.preventDefault(); save(); }}
+        onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }}
+      >
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Task" aria-label="Task" className="input" autoFocus />
+        <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Context" aria-label="Context" className="input" style={{ height: 80 }} />
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <input type="date" value={dueAt} onChange={(e) => setDueAt(e.target.value)} aria-label="Due date" className="input" />
+          <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time" className="input" />
+        </div>
+        <div style={{ display: "flex", gap: 6 }}>
+          {PRI.map((p) => (
+            <button type="button" key={p} onClick={() => setPriority(p)} aria-pressed={priority === p} className="btn" style={{ flex: 1, padding: "7px 0", color: priColor(p), borderColor: priority === p ? priColor(p) : "var(--color-border)", background: priority === p ? tint(priColor(p), 10) : undefined }}>{PRI_LABEL[p]}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+          <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>Cancel</button>
+          <button className="btn btn-primary" disabled={!title.trim()}>Save</button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="card" style={{ padding: 14, marginBottom: 8, display: "flex", gap: 12, alignItems: "flex-start", opacity: r.done ? 0.5 : 1 }}>
+      <button
+        onClick={() => store.toggleReminder(r.id)}
+        style={{ width: 18, height: 18, marginTop: 2, borderRadius: 4, border: `1.5px solid ${priColor(r.priority)}`, background: r.done ? priColor(r.priority) : "transparent", cursor: "pointer", flexShrink: 0 }}
+        aria-label={r.done ? "Undo" : "Done"}
+      />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontWeight: 500 }}>{r.title}</span>
+          <span style={{ fontSize: 12, fontWeight: 500, color: priColor(r.priority) }}>{PRI_LABEL[r.priority]}</span>
+          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--color-muted)" }}>{r.source.toUpperCase()}</span>
+        </div>
+        {r.notes && <p style={{ marginTop: 4, fontSize: 13, color: "var(--color-muted)", whiteSpace: "pre-wrap" }}>{r.notes}</p>}
+        <p style={{ marginTop: 6, fontSize: 13, color: r.dueAt ? "var(--color-accent)" : "var(--color-muted)" }}>{r.dueAt || "no date"}{r.time ? ` · ${r.time}` : ""}</p>
+      </div>
+      <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
+        <button type="button" onClick={open} className="btn">Edit</button>
+        <button type="button" onClick={() => store.removeReminder(r.id)} className="btn btn-danger">Remove</button>
       </div>
     </div>
   );
