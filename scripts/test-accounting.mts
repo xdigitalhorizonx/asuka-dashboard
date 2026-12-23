@@ -249,6 +249,32 @@ await check("bank categorize: money in / out, splits, undo, rules, locked-date",
   assert.equal(tb.debit, tb.credit);
 });
 
+await check("same name: books the other unbooked lines alike, and nothing else", async () => {
+  const { txnNameKey } = await import("../src/lib/accounting/txn-state");
+  assert.equal(txnNameKey("VERCEL INC  #88213 12/03"), txnNameKey("Vercel Inc #99120 11/03"));
+  assert.notEqual(txnNameKey("CHECK 1023"), txnNameKey("CHECK 1024"));
+  assert.notEqual(txnNameKey("Withdrawal Transfer To 1111"), txnNameKey("Withdrawal Transfer To 2222"));
+  assert.notEqual(txnNameKey("SQ *COFFEE BAR"), txnNameKey("SQ *PRINT SHOP"));
+  const row = (id: string, description: string, cents: number, status: "posted" | "pending" = "posted") => ({ id, fcAccountId: "fca_test", date: "2026-12-12", description, cents, status, importedAt: new Date().toISOString() });
+  await S.saveBankTxns([
+    row("same_1", "FIGMA INC 88213", -1_500), row("same_2", "FIGMA INC 99120", -2_500), row("same_3", "Figma  Inc 77001", -3_500),
+    row("same_booked", "FIGMA INC 11111", -900), row("same_refund", "FIGMA INC 22222", 700), row("same_pending", "FIGMA INC 33333", -800, "pending"),
+    row("same_unasked", "FIGMA INC 44444", -600), row("same_not", "FIGMENT LLC", -400),
+  ]);
+  await B.categorizeTxn("same_booked", [{ account: "6400", cents: 900 }]);
+  await B.categorizeTxn("same_1", [{ account: "6050", cents: 1_500 }]);
+  const ids = ["same_1", "same_2", "same_3", "same_booked", "same_refund", "same_pending", "same_not"];
+  assert.deepEqual(await B.categorizeSameName("same_1", "6050", ids), { booked: 2, failed: 0 });
+  assert.deepEqual(await B.categorizeSameName("same_1", "6050", ids), { booked: 0, failed: 0 });
+  const entries = await S.listEntries();
+  const of = (id: string) => entries.filter((e) => e.source?.ref === id);
+  assert.equal(of("same_2")[0].lines.find((l) => l.account === "6050")!.debit, 2_500);
+  assert.equal(of("same_3")[0].lines.find((l) => l.account === "6050")!.debit, 3_500);
+  assert.equal(of("same_booked").length, 1);
+  assert.ok(of("same_booked")[0].lines.some((l) => l.account === "6400"));
+  for (const id of ["same_refund", "same_pending", "same_unasked", "same_not"]) assert.equal(of(id).length, 0, id);
+});
+
 await check("direction flip: negates lines, and can't change once lines are booked", async () => {
   await S.saveBankLink({ fcAccountId: "fca_flip", institution: "Test CU", name: "Flipped", last4: null, ledger: "1000", linkedAt: new Date().toISOString(), livemode: false });
   await S.saveBankTxns([{ id: "fctxn_f", fcAccountId: "fca_flip", date: "2026-12-11", description: "WEIRD SIGN", cents: 7_000, status: "posted", importedAt: new Date().toISOString() }]);

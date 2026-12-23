@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { listInvoices } from "@/lib/invoice/store";
 import { toCents } from "@/lib/invoice/types";
-import { applyRules, categorizeTxn, checkBankBalance, importCsv, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
+import { applyRules, categorizeSameName, categorizeTxn, checkBankBalance, importCsv, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
 import { EntryError } from "@/lib/accounting/ledger";
 import {
   addAccount,
@@ -109,13 +109,15 @@ export async function POST(req: Request) {
       case "categorize": {
         const splits = (Array.isArray(b.splits) ? b.splits : []).map((s: { account?: unknown; cents?: unknown }) => ({ account: String(s.account ?? ""), cents: Number(s.cents) }));
         const entry = await categorizeTxn(String(b.txnId ?? ""), splits, b.memo ? String(b.memo) : undefined);
+        const ids = Array.isArray(b.sameNameIds) ? b.sameNameIds.map(String) : [];
+        const sameName = ids.length && splits.length === 1 ? await categorizeSameName(String(b.txnId), splits[0].account, ids) : null;
         let rule = null;
         const r = b.rule as { contains?: unknown } | undefined;
         if (r && typeof r.contains === "string" && splits.length === 1) {
           const txn = (await listBankTxns()).find((t) => t.id === b.txnId);
           if (txn) rule = await ruleFromTxn(txn, r.contains, splits[0].account);
         }
-        return NextResponse.json({ entry, rule }, { headers: NO_STORE });
+        return NextResponse.json({ entry, rule, sameName }, { headers: NO_STORE });
       }
       case "uncategorize":
         await uncategorizeTxn(String(b.txnId ?? ""));

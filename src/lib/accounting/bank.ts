@@ -1,12 +1,13 @@
 import type Stripe from "stripe";
 import { ruleMatches } from "./ledger";
-import { txnStates } from "./txn-state";
+import { sameNameKey, txnStates } from "./txn-state";
 import {
   addEntry,
   addRule,
   DuplicateEntryError,
   getHolder,
   isFlipped,
+  listAccounts,
   listBankLinks,
   listBankTxns,
   listBankTxnsRaw,
@@ -22,7 +23,7 @@ import {
   saveHolder,
 } from "./store";
 import { localDate, stripeClient } from "./sync";
-import { ACCT, type BankLink, type BankTxn, type JournalEntry } from "./types";
+import { ACCT, type Account, type BankLink, type BankTxn, type JournalEntry } from "./types";
 
 /**
  * Bank feed through Stripe Financial Connections (the same Stripe account that bills invoices).
@@ -198,17 +199,86 @@ export interface Split {
   cents: number;
 }
 
+/** Everything booking needs to look up, so a batch can read it once. */
+interface Books {
+  txns: BankTxn[];
+  entries: JournalEntry[];
+  links: BankLink[];
+  accounts: Account[];
+  locked: string | null;
+}
+
+async function loadBooks(): Promise<Books> {
+  const [txns, entries, links, accounts, locked] = await Promise.all([
+    listBankTxns(),
+    listEntries(),
+    listBankLinks(),
+    listAccounts(),
+    lockedThrough(),
+  ]);
+  return { txns, entries, links, accounts, locked };
+}
+
 /** Book one bank line against one or more accounts (cents are positive; they must add up to the bank amount). */
 export async function categorizeTxn(
   txnId: string,
   splits: Split[],
   memo?: string,
 ): Promise<JournalEntry> {
-  const [txns, entries, links] = await Promise.all([
-    listBankTxns(),
-    listEntries(),
-    listBankLinks(),
-  ]);
+  return bookTxn(await loadBooks(), txnId, splits, memo);
+}
+
+/**
+ * Book other unbooked, posted lines that share this line's name to the same account, each for its
+ * own full amount. Only the ids asked for are touched (the ones the owner was shown), and each is
+ * checked again here, so a line with another name or direction is never booked by this.
+ */
+export async function categorizeSameName(
+  txnId: string,
+  account: string,
+  ids: string[],
+): Promise<{ booked: number; failed: number }> {
+  const books = await loadBooks();
+  const txn = books.txns.find((t) => t.id === txnId);
+  if (!txn) throw new Error("Bank transaction not found.");
+  const key = sameNameKey(txn);
+  const want = new Set(ids);
+  const todo = txnStates(books.txns, books.entries).filter(
+    (s) =>
+      s.txn.id !== txnId &&
+      want.has(s.txn.id) &&
+      !s.entryId &&
+      s.txn.status === "posted" &&
+      sameNameKey(s.txn) === key,
+  );
+  let booked = 0;
+  let failed = 0;
+  // Small batches: a long history can hold a hundred lines from one place.
+  for (let i = 0; i < todo.length; i += 10) {
+    const done = await Promise.allSettled(
+      todo
+        .slice(i, i + 10)
+        .map((s) =>
+          bookTxn(books, s.txn.id, [{ account, cents: Math.abs(s.txn.cents) }]),
+        ),
+    );
+    for (const d of done) {
+      if (d.status === "fulfilled") booked++;
+      else {
+        failed++;
+        console.error("same-name booking failed", d.reason);
+      }
+    }
+  }
+  return { booked, failed };
+}
+
+async function bookTxn(
+  { txns, entries, links, accounts, locked }: Books,
+  txnId: string,
+  splits: Split[],
+  memo?: string,
+): Promise<JournalEntry> {
   const txn = txns.find((t) => t.id === txnId);
   if (!txn) throw new Error("Bank transaction not found.");
   if (txn.status !== "posted")
@@ -247,7 +317,6 @@ export async function categorizeTxn(
         : { account: s.account, debit: s.cents, credit: 0 },
     ),
   ];
-  const locked = await lockedThrough();
   const date = locked && txn.date <= locked ? nextDay(locked) : txn.date;
   const prior = entries.filter(
     (e) => e.source?.type === "bank" && e.source.ref === txnId && !e.reversalOf,
@@ -260,7 +329,7 @@ export async function categorizeTxn(
       kind: "bank",
       lines,
       source: { type: "bank", ref: txnId },
-    });
+    }, { accounts, locked });
   } catch (e) {
     if (e instanceof DuplicateEntryError)
       throw new Error("This transaction was just booked.");

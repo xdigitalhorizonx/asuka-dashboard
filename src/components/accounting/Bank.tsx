@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { loadStripe } from "@stripe/stripe-js";
 import { haptic } from "@/lib/haptics";
 import { natural, sumByAccount } from "@/lib/accounting/ledger";
-import { txnStates } from "@/lib/accounting/txn-state";
+import { sameNameKey, txnStates } from "@/lib/accounting/txn-state";
 import type { Account, BankTxn } from "@/lib/accounting/types";
 import type { Ctx } from "./Accounting";
 import { act, fmtDate, parseCents, post, usd } from "./shared";
@@ -39,6 +39,17 @@ export function Bank({ ctx }: { ctx: Ctx }) {
   const linked = useMemo(() => new Set(snap.links.map((l) => l.fcAccountId)), [snap.links]);
   // Lines from an account that has been unlinked are kept on file but never shown or booked.
   const states = useMemo(() => txnStates(snap.txns.filter((t) => linked.has(t.fcAccountId)), snap.entries), [snap.txns, snap.entries, linked]);
+  // Lines still to review, grouped by name, so booking one can offer to book the rest with it.
+  const byName = useMemo(() => {
+    const ready = new Set(snap.links.filter((l) => l.directionConfirmed).map((l) => l.fcAccountId));
+    const m = new Map<string, BankTxn[]>();
+    for (const s of states) {
+      if (s.entryId || s.txn.status !== "posted" || !ready.has(s.txn.fcAccountId)) continue;
+      const k = sameNameKey(s.txn);
+      m.set(k, [...(m.get(k) ?? []), s.txn]);
+    }
+    return m;
+  }, [states, snap.links]);
   const entryById = useMemo(() => new Map(snap.entries.map((e) => [e.id, e])), [snap.entries]);
   const sums = useMemo(() => sumByAccount(snap.entries, "accrual", null, "9999-12-31"), [snap.entries]);
   const checking = snap.accounts.find((a) => a.code === "1000")!;
@@ -224,7 +235,7 @@ export function Bank({ ctx }: { ctx: Ctx }) {
                 s.entryId ? (
                   <BookedRow key={s.txn.id} txn={s.txn} entryId={s.entryId} ctx={ctx} entryById={entryById} />
                 ) : (
-                  <ReviewRow key={s.txn.id} txn={s.txn} ctx={ctx} readOnly={s.txn.status !== "posted"} />
+                  <ReviewRow key={s.txn.id} txn={s.txn} same={(byName.get(sameNameKey(s.txn)) ?? []).filter((t) => t.id !== s.txn.id)} ctx={ctx} readOnly={s.txn.status !== "posted"} />
                 )
               )}
               {shown.length > 200 && <p className="ac-note">Showing the newest 200 of {shown.length}. Use search to narrow.</p>}
@@ -253,11 +264,12 @@ function BookedRow({ txn, entryId, ctx, entryById }: { txn: BankTxn; entryId: st
   );
 }
 
-function ReviewRow({ txn, ctx, readOnly }: { txn: BankTxn; ctx: Ctx; readOnly: boolean }) {
+function ReviewRow({ txn, same, ctx, readOnly }: { txn: BankTxn; same: BankTxn[]; ctx: Ctx; readOnly: boolean }) {
   const { snap, run, busy, say } = ctx;
   const confirmed = snap.links.find((l) => l.fcAccountId === txn.fcAccountId)?.directionConfirmed ?? false;
   const [code, setCode] = useState("");
   const [remember, setRemember] = useState(false);
+  const [alike, setAlike] = useState(false);
   const [match, setMatch] = useState(() => txn.description.replace(/[0-9#*]{3,}.*$/, "").trim().slice(0, 28) || txn.description.slice(0, 28));
   const [split, setSplit] = useState<{ account: string; amount: string }[] | null>(null);
   const abs = Math.abs(txn.cents);
@@ -269,8 +281,12 @@ function ReviewRow({ txn, ctx, readOnly }: { txn: BankTxn; ctx: Ctx; readOnly: b
   function book() {
     const splits = split ? split.map((r) => ({ account: r.account, cents: parseCents(r.amount) ?? 0 })) : [{ account: code, cents: abs }];
     void run(async () => {
-      await act("categorize", { txnId: txn.id, splits, rule: remember && !split && match.trim().length >= 3 ? { contains: match.trim() } : undefined });
-      if (remember && !split) say(`Booked, and future “${match.trim()}” lines will book themselves.`);
+      const others = alike && !split ? same.map((t) => t.id) : [];
+      const r = await act<{ sameName: { booked: number; failed: number } | null }>("categorize", { txnId: txn.id, splits, rule: remember && !split && match.trim().length >= 3 ? { contains: match.trim() } : undefined, sameNameIds: others.length ? others : undefined });
+      const notes: string[] = [];
+      if (r.sameName) notes.push(`Booked this line and ${r.sameName.booked} other${r.sameName.booked === 1 ? "" : "s"} with the same name.${r.sameName.failed ? ` ${r.sameName.failed} couldn’t be booked and ${r.sameName.failed === 1 ? "is" : "are"} still in To review.` : ""}`);
+      if (remember && !split) notes.push(`${r.sameName ? "Future" : "Booked, and future"} “${match.trim()}” lines will book themselves.`);
+      if (notes.length) say(notes.join(" "), !!r.sameName?.failed);
     });
   }
 
@@ -300,6 +316,20 @@ function ReviewRow({ txn, ctx, readOnly }: { txn: BankTxn; ctx: Ctx; readOnly: b
               </div>
             </div>
           )}
+          {!split && same.length > 0 && (
+            <div>
+              <label className="ac-check" data-tip="Books every other line in To review with this name to the same category, each for its own amount. Reference numbers and dates in the name are ignored. Lines already booked aren't changed.">
+                <input type="checkbox" checked={alike} onChange={(e) => setAlike(e.target.checked)} /> Also book {same.length === 1 ? "the 1 other transaction" : `the ${same.length} other transactions`} with this name
+              </label>
+              {alike && (
+                <div className="ac-sample ac-same" role="group" aria-label="Transactions that will be booked too">
+                  {same.map((t) => (
+                    <div key={t.id} className="ac-sample-row"><span>{fmtDate(t.date)}</span><span className="ac-desc" title={t.description}>{t.description}</span><span className={`ac-amt ${t.cents < 0 ? "out" : "in"}`}>{usd(t.cents)}</span></div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div className="ac-book-actions">
             {!split && (
               <>
@@ -308,7 +338,7 @@ function ReviewRow({ txn, ctx, readOnly }: { txn: BankTxn; ctx: Ctx; readOnly: b
                 <button type="button" className="ac-link-btn" onClick={() => setSplit([{ account: code, amount: (abs / 100).toFixed(2) }, { account: "", amount: "" }])}>Split</button>
               </>
             )}
-            <button className="btn btn-primary" disabled={busy || !canBook || !confirmed} data-tip={confirmed ? "Books this line to the category you chose." : "Do the quick check above first: confirm money in and out reads the right way round."} onClick={() => { haptic("tap"); book(); }}>Book</button>
+            <button className="btn btn-primary" disabled={busy || !canBook || !confirmed} data-tip={confirmed ? "Books this line to the category you chose." : "Do the quick check above first: confirm money in and out reads the right way round."} onClick={() => { haptic("tap"); book(); }}>{alike && !split && same.length ? `Book all ${same.length + 1}` : "Book"}</button>
           </div>
         </div>
       )}
