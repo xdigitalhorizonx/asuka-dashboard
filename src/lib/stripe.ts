@@ -89,12 +89,23 @@ function customerFields(sc: StripeCustomer) {
   };
 }
 
+/**
+ * A Stripe customer the invoice flow created is the invoice's client. When neither side has
+ * an email to match on, the name does (as `addInvoiceTransaction` matches a check payment) —
+ * otherwise a client on file without an email would get a second entry for the monthly charges.
+ */
+function invoiceClientId(customers: Customer[], sc: StripeCustomer): string | undefined {
+  const name = (sc.name ?? "").trim().toLowerCase();
+  if (sc.metadata?.source !== "central-dogma-invoice" || !name) return undefined;
+  return customers.find((c) => !c.stripeCustomerId && (c.company.trim().toLowerCase() === name || c.contact.trim().toLowerCase() === name))?.id;
+}
+
 export type UpsertResult = "added" | "updated" | "unchanged" | "skipped";
 
 export function upsertStripeCustomer(customers: Customer[], ix: CustomerIndex, sc: StripeCustomer, now: string): UpsertResult {
   if (sc.deleted) return "skipped";
   const incoming = customerFields(sc);
-  const existingId = ix.byStripeId.get(sc.id) ?? (sc.email ? ix.byEmail.get(sc.email.toLowerCase()) : undefined);
+  const existingId = ix.byStripeId.get(sc.id) ?? (sc.email ? ix.byEmail.get(sc.email.toLowerCase()) : undefined) ?? invoiceClientId(customers, sc);
   if (existingId !== undefined) {
     const i = customers.findIndex((c) => c.id === existingId);
     if (i < 0) return "skipped";

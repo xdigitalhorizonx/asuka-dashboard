@@ -11,6 +11,8 @@ import {
   addPeriod,
   cardFee,
   cardFeeWording,
+  cardTerms,
+  cardTermsKey,
   depositWording,
   discountLabel,
   fmtLongDate,
@@ -23,8 +25,11 @@ import {
   round2,
   savesCard,
   type Invoice,
+  type InvoiceSubscription,
 } from "@/lib/invoice/types";
+import { CARD_PARAM, CARD_VALUE } from "@/lib/invoice/origin";
 import { at } from "@/lib/mount";
+import { CardBox } from "./CardBox";
 import { PayBox } from "./PayBox";
 import s from "../invoice.module.css";
 
@@ -34,7 +39,7 @@ export const runtime = "nodejs";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inv", display: "swap" });
 const nunito = Nunito({ subsets: ["latin"], weight: ["800"], variable: "--font-logo", display: "swap" });
 
-type Props = { params: Promise<{ id: string }> };
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 /** One storage read per request, shared by generateMetadata and the page. */
 const fetchInvoice = cache((id: string) => getInvoiceWithIntents(id));
@@ -64,8 +69,9 @@ function brandName(b?: string): string {
   return b ? map[b] ?? b.charAt(0).toUpperCase() + b.slice(1) : "Card";
 }
 
-export default async function InvoicePage({ params }: Props) {
+export default async function InvoicePage({ params, searchParams }: Props) {
   const { id } = await params;
+  const asksForCard = (await searchParams)[CARD_PARAM] === CARD_VALUE;
   const inv = await load(id);
   if (!inv) notFound();
 
@@ -97,10 +103,23 @@ export default async function InvoicePage({ params }: Props) {
   // The card the subscription bills: the payment that saved it (a deposit invoice’s balance card isn’t).
   const cards = inv.payments.filter(isCardPayment);
   const cardOnFile = cards.filter((p) => p.customerId).pop() ?? cards[cards.length - 1];
+  const billedTo = (sub: InvoiceSubscription) => {
+    const c = sub.card ?? cardOnFile;
+    return c ? `${brandName(c.brand)} ••${c.last4 || ""}` : "the card on file";
+  };
+  const subText = (sub: InvoiceSubscription) => `${fmtMoney(sub.amount)}/${per(sub.interval)} starts ${fmtLongDate(localYmd(sub.startsAt))}`;
+  // The monthly card link (?card=monthly): a card for the recurring lines only, in place of the pay box.
+  const terms = asksForCard ? cardTerms(inv) : [];
+  const cardActive =
+    asksForCard && !terms.length && inv.status !== "void" && inv.subscriptions.length > 0
+      ? `${inv.subscriptions.map(subText).join(" and ")}, charged automatically to ${billedTo(inv.subscriptions[0])}.`
+      : "";
+  const cardBox = terms.length > 0 || !!cardActive;
+  const aside = open || cardBox;
 
   return (
     <div className={`${s.page} ${inter.variable} ${nunito.variable}`}>
-      <div className={open ? s.topbar : `${s.topbar} ${s.topbarSolo}`}>
+      <div className={aside ? s.topbar : `${s.topbar} ${s.topbarSolo}`}>
         <span className={s.brand}>
           <DhMark height={30} />
           <span className={s.wordmark}>Digital Horizon</span>
@@ -115,7 +134,7 @@ export default async function InvoicePage({ params }: Props) {
         </div>
       </div>
 
-      <div className={open ? s.shell : `${s.shell} ${s.shellSolo}`}>
+      <div className={aside ? s.shell : `${s.shell} ${s.shellSolo}`}>
         <main className={s.paper} aria-label={`Invoice ${inv.number}`}>
           <div className={s.stripe} aria-hidden="true">
             <span />
@@ -153,7 +172,7 @@ export default async function InvoicePage({ params }: Props) {
                   </div>
                 </div>
                 <a className={s.jump} href="#pay">
-                  Pay by card ↓
+                  {cardBox ? "Automatic billing ↓" : "Pay by card ↓"}
                 </a>
               </div>
             )}
@@ -161,6 +180,11 @@ export default async function InvoicePage({ params }: Props) {
               <div className={s.stamp} role="status">
                 <span className={s.stampBig}>✓ Paid in full</span>
                 <span>Thank you — nothing is owed on this invoice.</span>
+                {terms.length > 0 && (
+                  <a className={s.jump} href="#pay">
+                    Add your card ↓
+                  </a>
+                )}
               </div>
             )}
             {inv.status === "void" && (
@@ -270,10 +294,7 @@ export default async function InvoicePage({ params }: Props) {
             )}
             {inv.subscriptions.length > 0 && (
               <p className={s.feeNote}>
-                {inv.subscriptions
-                  .map((sub) => `${fmtMoney(sub.amount)}/${per(sub.interval)} starts ${fmtLongDate(localYmd(sub.startsAt))}`)
-                  .join(" · ")}
-                , charged automatically to {cardOnFile ? `${brandName(cardOnFile.brand)} ••${cardOnFile.last4 || ""}` : "the card on file"}. To change or cancel, email {me.email}.
+                {inv.subscriptions.map(subText).join(" · ")}, charged automatically to {billedTo(inv.subscriptions[0])}. To change or cancel, email {me.email}.
               </p>
             )}
 
@@ -324,7 +345,7 @@ export default async function InvoicePage({ params }: Props) {
             </footer>
 
             {/* Phones/tablets only (CSS): follows the reader, then parks here above the pay box. */}
-            {open && pay.ready && (
+            {open && !cardBox && pay.ready && (
               <a className={s.stickyPay} href="#pay">
                 {feePct === 0 || feeAllCards ? `Pay ${fmtMoney(round2(inv.dueNow + (feePct > 0 ? feeCard : 0)))} by card` : "Pay by card"}
                 <span aria-hidden="true">↓</span>
@@ -333,9 +354,21 @@ export default async function InvoicePage({ params }: Props) {
           </div>
         </main>
 
-        {open && (
-          <aside id="pay" className={s.pay} aria-label="Pay this invoice">
-            {pay.ready ? (
+        {aside && (
+          <aside id="pay" className={s.pay} aria-label={cardBox ? "Automatic billing" : "Pay this invoice"}>
+            {cardBox && (pay.ready || cardActive) ? (
+              <CardBox
+                invoiceId={inv.id}
+                terms={terms.map((t) => ({ interval: t.interval, amount: t.amount, from: t.chargeNow ? "" : fmtLongDate(localYmd(t.startsAt)) }))}
+                termsKey={cardTermsKey(terms)}
+                active={cardActive}
+                publishableKey={stripePublishableKey()}
+                testMode={pay.mode === "test"}
+                email={inv.client.email}
+                name={inv.client.name}
+                contactEmail={me.email}
+              />
+            ) : pay.ready ? (
               <PayBox
                 invoiceId={inv.id}
                 number={inv.number}

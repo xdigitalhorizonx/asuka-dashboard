@@ -27,3 +27,10 @@ export function configuredInvoiceOrigin(): string {
 export function invoiceUrl(origin: string, id: string): string {
   return `${origin}${INVOICE_PATH}/${id}`;
 }
+
+/** The invoice page asking only for a card for its monthly (or yearly) lines: ?card=monthly. */
+export const CARD_PARAM = "card";
+export const CARD_VALUE = "monthly";
+export function monthlyCardUrl(origin: string, id: string): string {
+  return `${invoiceUrl(origin, id)}?${CARD_PARAM}=${CARD_VALUE}`;
+}

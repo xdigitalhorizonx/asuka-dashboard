@@ -11,7 +11,7 @@ import s from "../invoice.module.css";
 type Quote = { base: number; fee: number; total: number; feePercent: number; funding: string; brand: string; last4: string; part?: "deposit" | "balance" | "" };
 type Phase = "loading" | "entering" | "reviewing" | "paying" | "done" | "processing" | "unavailable";
 
-const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const cents = (n: number) => Math.round(n * 100);
 const PER = { month: "month", year: "year" } as const;
 /** `from` = when the first renewal lands if paid today, already formatted by the server. */
@@ -45,12 +45,20 @@ const APPEARANCE: Appearance = {
   },
 };
 
+/** Phones zoom into any field under 16px on focus (iOS), so card fields are 16px there. */
+export function cardAppearance(): Appearance {
+  return window.matchMedia("(max-width: 979px), (pointer: coarse)").matches
+    ? { ...APPEARANCE, variables: { ...APPEARANCE.variables, fontSizeBase: "16px" } }
+    : APPEARANCE;
+}
+export const INTER_FONT = [{ cssSrc: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" }];
+
 function brandLabel(b: string): string {
   const map: Record<string, string> = { visa: "Visa", mastercard: "Mastercard", amex: "American Express", american_express: "American Express", discover: "Discover", diners: "Diners Club", diners_club: "Diners Club", jcb: "JCB", unionpay: "UnionPay", union_pay: "UnionPay" };
   return map[b] ?? (b ? b.charAt(0).toUpperCase() + b.slice(1) : "Card");
 }
 
-async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
+export async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   return { ok: res.ok, status: res.status, data };
@@ -149,11 +157,8 @@ export function PayBox(props: {
           paymentMethodTypes: ["card"],
           // Monthly/yearly lines: keep the card on file for the subscription (must match the server's PaymentIntent).
           ...(saveCard ? { setupFutureUsage: "off_session" as const } : {}),
-          // Phones zoom into any field under 16px on focus (iOS), so card fields are 16px there.
-          appearance: window.matchMedia("(max-width: 979px), (pointer: coarse)").matches
-            ? { ...APPEARANCE, variables: { ...APPEARANCE.variables, fontSizeBase: "16px" } }
-            : APPEARANCE,
-          fonts: [{ cssSrc: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" }],
+          appearance: cardAppearance(),
+          fonts: INTER_FONT,
         });
         elementsRef.current = elements;
         const card = elements.create("payment", {
