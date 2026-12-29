@@ -153,6 +153,8 @@ export interface InvoiceSubscription {
   startsAt: string;
   createdAt: string;
   livemode?: boolean;
+  /** The card it bills, when the client added one just for it (the monthly card link). */
+  card?: { brand: string; last4: string };
 }
 
 export type InvoiceStatus = "open" | "paid" | "void";
@@ -386,6 +388,43 @@ export function firstChargeAt(paidAt: Date, interval: RecurringInterval, now: Da
   const want = addPeriod(paidAt, interval);
   const latest = addPeriod(now, interval);
   return want.getTime() <= latest.getTime() ? want : new Date(latest.getTime() - 60_000);
+}
+
+/** Recurring intervals that should have a subscription but don't yet. */
+export function missingSubscriptions(inv: Pick<Invoice, "lines" | "subscriptions">): RecurringGroup[] {
+  return recurringGroups(inv.lines).filter((g) => !inv.subscriptions.some((s) => s.interval === g.interval));
+}
+
+/** What adding a card on the monthly card link starts, for one interval. */
+export interface CardTerm {
+  interval: RecurringInterval;
+  /** Dollars per period. */
+  amount: number;
+  /** First charge (ISO): one period after the first period was paid for, or now when that has passed. */
+  startsAt: string;
+  /** That date has already passed, so the first charge is made as the card is added. */
+  chargeNow: boolean;
+}
+
+/**
+ * The monthly card link (/invoice/<id>?card=monthly): what's still to be billed automatically
+ * on an invoice whose first period is paid, e.g. by check. Empty when there's nothing to set
+ * up. Periods missed before the card is added are never back-billed.
+ */
+export function cardTerms(inv: Invoice, now: Date = new Date()): CardTerm[] {
+  const paidAt = inv.deposit?.paidAt ?? inv.paidAt;
+  if (!subscriptionsDue(inv) || !paidAt) return [];
+  return missingSubscriptions(inv).map((g) => {
+    // Stripe needs the first charge to be in the future; ten minutes is the margin for that.
+    const chargeNow = addPeriod(new Date(paidAt), g.interval).getTime() < now.getTime() + 10 * 60_000;
+    const startsAt = (chargeNow ? now : firstChargeAt(new Date(paidAt), g.interval, now)).toISOString();
+    return { interval: g.interval, amount: g.amount, startsAt, chargeNow };
+  });
+}
+
+/** The terms a client agreed to, as one string the page sends back and the server compares. */
+export function cardTermsKey(terms: CardTerm[]): string {
+  return terms.map((t) => `${t.interval}:${toCents(t.amount)}:${t.chargeNow ? "now" : localYmd(t.startsAt)}`).join("|");
 }
 
 /** Fold a version + its payments into what the dashboard and public page show. */

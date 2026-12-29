@@ -396,7 +396,12 @@ proposal from the row menu.
   so a double-click records it once. `src/lib/invoice/offline.ts`, `POST /api/invoices/<id>/payments`,
   `DELETE /api/invoices/<id>/payments/<paymentId>`. An invoice with monthly lines whose first
   payment was recorded this way saves no card, so its monthly billing doesn't start by itself — the
-  row says so (bill the monthly on a card invoice).
+  row says so and offers the monthly card link.
+- **Monthly card link** (`/invoice/<id>?card=monthly`; row → *Open card link* / *Copy card link*): for an
+  invoice whose first period is paid but has no subscription yet. The page asks for a card for the
+  recurring lines only (a Stripe SetupIntent, no charge on the invoice), then starts the subscription:
+  first charge one period after the invoice was paid, or right away if that date has passed (missed
+  periods aren't back-billed). The page states the amount and date first. `POST /api/public/invoices/<id>/card`.
 - **Storage** (`src/lib/invoice/store.ts`) never overwrites anything: every edit/void writes
   `invoices/<id>/doc-<version>.json`, card payments are `pay-<pi>.json` and recorded ones
   `pay-off_<id>.json`, invoice numbers (`DH-1001`, …) are claimed as `invoice-numbers/<n>.json`.

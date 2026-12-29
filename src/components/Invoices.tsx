@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { tint, localToday } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
 import { at } from "@/lib/mount";
-import { invoiceUrl } from "@/lib/invoice/origin";
+import { invoiceUrl, monthlyCardUrl } from "@/lib/invoice/origin";
 import { PULL_EVENT } from "@/lib/store";
 import type { PaymentsStatus } from "@/lib/invoice/payments";
 import type { InvoiceInput } from "@/lib/invoice/store";
@@ -18,6 +18,7 @@ import {
   invoiceTotals,
   isCardPayment,
   localYmd,
+  missingSubscriptions,
   OFFLINE_METHOD_LABELS,
   OFFLINE_METHODS,
   offlinePaymentLabel,
@@ -70,11 +71,15 @@ const PER: Record<RecurringInterval, string> = { month: "mo", year: "yr" };
 
 /** Paid (or its deposit is), has recurring lines, but not every interval has its subscription yet. */
 function missingSubs(inv: Invoice): boolean {
-  return subscriptionsDue(inv) && recurringGroups(inv.lines).some((g) => !inv.subscriptions.some((s) => s.interval === g.interval));
+  return subscriptionsDue(inv) && missingSubscriptions(inv).length > 0;
 }
 /** Paid by check / cash / ACH only: no card was saved, so there's nothing to retry in Stripe. */
 function noCardForSubs(inv: Invoice): boolean {
   return missingSubs(inv) && !inv.payments.some(isCardPayment);
+}
+/** "$50.00/mo", what the monthly card link asks a card for. */
+function missingText(inv: Invoice): string {
+  return missingSubscriptions(inv).map((g) => `${fmtMoney(g.amount)}/${PER[g.interval]}`).join(" + ");
 }
 function stripeSubUrl(id: string, live?: boolean): string {
   return `https://dashboard.stripe.com/${live ? "" : "test/"}subscriptions/${id}`;
@@ -287,6 +292,7 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
 
   const origin = data?.origin || (typeof window !== "undefined" ? window.location.origin : "");
   const linkFor = (inv: Invoice) => invoiceUrl(origin, inv.id);
+  const cardLinkFor = (inv: Invoice) => monthlyCardUrl(origin, inv.id);
   const feeDefault = data?.cardFeeDefault ?? 0;
   // Until the list loads, don't clamp: the draft already carries the server's fee (the server validates it).
   const feeMax = data ? data.cardFeeMax : 3;
@@ -497,14 +503,23 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
     await load();
   }
 
-  async function copy(inv: Invoice) {
+  async function copy(inv: Invoice, what: "invoice" | "card" = "invoice") {
+    const link = what === "card" ? cardLinkFor(inv) : linkFor(inv);
     try {
-      await navigator.clipboard.writeText(linkFor(inv));
-      setNotice(`Link for ${inv.number} copied.`);
+      await navigator.clipboard.writeText(link);
+      setNotice(what === "card" ? `Card link for ${inv.number} copied: it asks for a card for the ${missingText(inv)} only.` : `Link for ${inv.number} copied.`);
       haptic("tap");
     } catch {
-      window.prompt("Copy this link:", linkFor(inv));
+      window.prompt("Copy this link:", link);
     }
+  }
+
+  /** The monthly card link, ready to send. */
+  function cardMailto(inv: Invoice): string {
+    const first = inv.client.name.split(/\s+/)[0] || "there";
+    const subject = `Card for your ${missingText(inv)} with Digital Horizon`;
+    const body = `Hi ${first},\n\nThanks for your payment on invoice ${inv.number}. To keep the ${missingText(inv)} going, please add a card here. The page shows the first charge date before you save it:\n\n${cardLinkFor(inv)}\n\nThank you!\nDigital Horizon`;
+    return `mailto:${encodeURIComponent(inv.client.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   }
 
   function mailto(inv: Invoice): string {
@@ -760,8 +775,15 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
                   {missingSubs(inv) &&
                     (noCardForSubs(inv) ? (
                       <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--color-amber)", whiteSpace: "normal" }}>
-                        Paid by check/cash/ACH — no card on file, so the {recurringGroups(inv.lines).map((g) => `${fmtMoney(g.amount)}/${PER[g.interval]}`).join(" + ")}{" "}
-                        isn&rsquo;t billed automatically. Bill it on a card invoice.
+                        No card on file for the {missingText(inv)}. Send the client the card link to start it.
+                        <span style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+                          <a className="btn" href={cardLinkFor(inv)} target="_blank" rel="noopener" style={{ minHeight: 32, padding: "6px 10px", textDecoration: "none" }}>
+                            Open card link ↗
+                          </a>
+                          <button type="button" className="btn" onClick={() => copy(inv, "card")} style={{ minHeight: 32, padding: "6px 10px" }}>
+                            Copy card link
+                          </button>
+                        </span>
                       </span>
                     ) : (
                       <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--color-amber)" }}>⚠ Monthly billing not set up — use More → Set up monthly billing</span>
@@ -800,6 +822,8 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
                     onPayments={() => startPayment(inv)}
                     onAct={(a) => void act(inv, a)}
                     mailto={inv.client.email && inv.status === "open" ? mailto(inv) : null}
+                    onCopyCard={missingSubs(inv) ? () => void copy(inv, "card") : null}
+                    cardMailto={inv.client.email && missingSubs(inv) ? cardMailto(inv) : null}
                   />
                 </span>
               </div>
@@ -820,6 +844,8 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
                   onPayments={() => startPayment(inv)}
                   onAct={(a) => void act(inv, a)}
                   mailto={inv.client.email && inv.status === "open" ? mailto(inv) : null}
+                    onCopyCard={missingSubs(inv) ? () => void copy(inv, "card") : null}
+                    cardMailto={inv.client.email && missingSubs(inv) ? cardMailto(inv) : null}
                 />
               </div>
             </div>
@@ -837,6 +863,8 @@ function RowMenu({
   onPayments,
   onAct,
   mailto,
+  onCopyCard,
+  cardMailto,
 }: {
   inv: Invoice;
   busy: boolean;
@@ -844,6 +872,9 @@ function RowMenu({
   onPayments: () => void;
   onAct: (a: "void" | "unvoid" | "delete" | "refresh") => void;
   mailto: string | null;
+  /** The monthly card link, while the invoice's recurring lines still need a card. */
+  onCopyCard: (() => void) | null;
+  cardMailto: string | null;
 }) {
   const [open, setOpen] = useState(false);
   /** Open upward when the row sits too close to the bottom of the window for the menu to fit. */
@@ -864,8 +895,8 @@ function RowMenu({
   }, [open]);
   const item: CSSProperties = { display: "block", width: "100%", textAlign: "left", padding: "8px 12px", background: "transparent", border: 0, color: "inherit", font: "inherit", fontSize: 14, cursor: "pointer", textDecoration: "none", borderRadius: 8 };
   const unpaid = inv.payments.length === 0;
-  // Worst case is 8 items at ~37px each plus the menu's padding and gap.
-  const MENU_PX = 330;
+  // Worst case is 9 items at ~37px each plus the menu's padding and gap.
+  const MENU_PX = 370;
   return (
     <div ref={ref} style={{ position: "relative" }}>
       <button
@@ -922,6 +953,16 @@ function RowMenu({
             <button role="menuitem" type="button" style={{ ...item, color: "var(--color-amber)" }} onClick={() => onAct("refresh")}>
               Set up monthly billing
             </button>
+          )}
+          {onCopyCard && (
+            <button role="menuitem" type="button" style={item} onClick={onCopyCard}>
+              Copy card link (monthly only)
+            </button>
+          )}
+          {cardMailto && (
+            <a role="menuitem" style={item} href={cardMailto}>
+              Email the card link
+            </a>
           )}
           {inv.subscriptions.map((s) => (
             <a key={s.subscriptionId} role="menuitem" style={item} href={stripeSubUrl(s.subscriptionId, s.livemode)} target="_blank" rel="noopener">
@@ -1800,7 +1841,7 @@ function DraftEditor({
               </span>
               {repeats.length > 0 && (
                 <span style={{ fontSize: 13, fontWeight: 600, color: "var(--color-amber)" }}>
-                  No card gets saved this way, so the {repeats.map((g) => `${fmtMoney(g.amount)}/${PER[g.interval]}`).join(" + ")} won&rsquo;t bill on its own. Put the monthly on its own invoice the client pays by card.
+                  No card gets saved this way, so the {repeats.map((g) => `${fmtMoney(g.amount)}/${PER[g.interval]}`).join(" + ")} won&rsquo;t bill on its own. Once it&rsquo;s created, send the client the card link from its row.
                 </span>
               )}
             </>

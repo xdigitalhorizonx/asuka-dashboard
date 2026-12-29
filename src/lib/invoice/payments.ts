@@ -6,13 +6,15 @@ import { getInvoiceWithIntents, recordPayment, recordPaymentIntent, recordSubscr
 import { cardFeeAllCards, effectiveCardFeePercent } from "./validate";
 import {
   cardFee,
+  cardTerms,
+  cardTermsKey,
   feeAppliesTo,
   firstChargeAt,
   fmtLongDate,
   isCardPayment,
   MIN_CHARGE,
+  missingSubscriptions,
   paymentPart,
-  recurringGroups,
   round2,
   savesCard,
   subscriptionsDue,
@@ -47,6 +49,10 @@ import {
  * A deposit invoice is paid in two parts on the same link: the deposit (its share of the
  * one-time lines + the recurring first periods) saves the card and starts the subscriptions;
  * the balance (the rest of the one-time lines) is a plain charge later.
+ *
+ * An invoice paid by check, cash or ACH has no card for its monthly lines. Its monthly card
+ * link (`addMonthlyCard`) saves one with a SetupIntent and starts just the subscription; the
+ * invoice itself is never charged there.
  */
 
 export class PayError extends Error {
@@ -60,7 +66,7 @@ export class PayError extends Error {
   }
 }
 
-export { MIN_CHARGE, savesCard };
+export { MIN_CHARGE, missingSubscriptions, savesCard };
 const REUSABLE: Stripe.PaymentIntent.Status[] = ["requires_payment_method", "requires_confirmation"];
 
 export function stripeSecretKey(): string {
@@ -230,11 +236,6 @@ async function startSubscriptions(invoiceId: string, pi: Stripe.PaymentIntent, p
 
 const idOf = (v: string | { id: string } | null | undefined) => (typeof v === "string" ? v : v?.id ?? "");
 
-/** Recurring intervals that should have a subscription but don't yet. */
-export function missingSubscriptions(inv: Invoice) {
-  return recurringGroups(inv.lines).filter((g) => !inv.subscriptions.some((s) => s.interval === g.interval));
-}
-
 /**
  * The Stripe customer an invoice's card is saved to: the one an earlier attempt on this
  * invoice already used, else the newest customer with the client's email (Stripe often
@@ -338,37 +339,178 @@ export async function ensureSubscriptions(inv: Invoice, pi: Stripe.PaymentIntent
       if (anchor.getTime() < Date.now() + 10 * 60_000) {
         throw new PayError(`The first ${g.interval}ly charge (${fmtLongDate(anchor.toISOString().slice(0, 10))}) is already past — set the subscription up in Stripe by hand.`, 409);
       }
-      const items: Stripe.SubscriptionCreateParams.Item[] = [];
-      for (const l of g.lines) {
-        items.push({ price_data: { currency: "usd", product: await productFor(l), unit_amount: toCents(l.recurring?.amount ?? 0), recurring: { interval: g.interval } }, quantity: 1 });
-      }
       sub = await s.subscriptions.create(
         {
-          customer,
-          default_payment_method: paymentMethod,
-          items,
+          ...(await subscriptionParams(inv, g, customer, paymentMethod)),
           // The first period was billed on the invoice: no charge until one period later.
           billing_cycle_anchor: Math.floor(anchor.getTime() / 1000),
           proration_behavior: "none",
-          description: `${inv.number} · ${inv.client.name}`.slice(0, 500),
-          metadata: { invoice_id: inv.id, invoice_number: inv.number, interval: g.interval, source: "central-dogma-invoice" },
         },
         { idempotencyKey: `sub_${inv.id}_${g.interval}` }
       );
     }
-    const rec: InvoiceSubscription = {
-      subscriptionId: sub.id,
-      customerId: customer,
-      interval: g.interval,
-      amount: g.amount,
-      startsAt: new Date(sub.billing_cycle_anchor * 1000).toISOString(),
-      createdAt: new Date(sub.created * 1000).toISOString(),
-      livemode: sub.livemode,
-    };
+    const rec = subscriptionRecord(sub, g, customer);
     await recordSubscription(inv.id, rec);
     out.push(rec);
   }
   return out;
+}
+
+async function subscriptionParams(inv: Invoice, g: RecurringGroup, customer: string, paymentMethod: string) {
+  const items: Stripe.SubscriptionCreateParams.Item[] = [];
+  for (const l of g.lines) {
+    items.push({ price_data: { currency: "usd", product: await productFor(l), unit_amount: toCents(l.recurring?.amount ?? 0), recurring: { interval: g.interval } }, quantity: 1 });
+  }
+  return {
+    customer,
+    default_payment_method: paymentMethod,
+    items,
+    description: `${inv.number} · ${inv.client.name}`.slice(0, 500),
+    metadata: { invoice_id: inv.id, invoice_number: inv.number, interval: g.interval, source: "central-dogma-invoice" },
+  };
+}
+
+function subscriptionRecord(sub: Stripe.Subscription, g: RecurringGroup, customer: string): InvoiceSubscription {
+  return {
+    subscriptionId: sub.id,
+    customerId: customer,
+    interval: g.interval,
+    amount: g.amount,
+    startsAt: new Date(sub.billing_cycle_anchor * 1000).toISOString(),
+    createdAt: new Date(sub.created * 1000).toISOString(),
+    livemode: sub.livemode,
+  };
+}
+
+/* ── The monthly card link: save a card for the recurring lines only ── */
+
+export type CardSetupResult =
+  | { status: "succeeded" }
+  | { status: "processing" }
+  | { status: "requires_action"; clientSecret: string; setupIntentId: string }
+  | { status: "failed"; message: string };
+
+/**
+ * Save the client's card and start the subscription for an invoice whose first period was
+ * paid without one (a check). `expectedTerms` is what the page showed (`cardTermsKey`): if
+ * the price or first charge date differs now, nothing is saved and the page reloads.
+ */
+export async function addMonthlyCard(invoiceId: string, confirmationTokenId: string, expectedTerms: string, returnUrl: string): Promise<CardSetupResult> {
+  if (!/^ctoken_[A-Za-z0-9]+$/.test(confirmationTokenId)) throw new PayError("Invalid card details — please re-enter the card.", 400);
+  const found = await getInvoiceWithIntents(invoiceId);
+  if (!found) throw new PayError("Invoice not found.", 404);
+  const inv = found.invoice;
+  const terms = cardTerms(inv);
+  if (!terms.length) throw new PayError("There's no automatic billing to set up on this invoice.", 409);
+  if (cardTermsKey(terms) !== expectedTerms) throw new PayError("This invoice changed while the page was open — please review it and add the card again.", 409);
+
+  const s = stripe();
+  const customer = await customerFor(inv, found.pis);
+  let si: Stripe.SetupIntent;
+  try {
+    si = await s.setupIntents.create(
+      {
+        customer,
+        payment_method_types: ["card"],
+        usage: "off_session",
+        confirm: true,
+        confirmation_token: confirmationTokenId,
+        return_url: returnUrl,
+        description: `Card for monthly billing · ${inv.number} · ${inv.client.name}`.slice(0, 1000),
+        metadata: { invoice_id: inv.id, invoice_number: inv.number, terms: expectedTerms, source: "central-dogma-invoice" },
+        expand: ["payment_method"],
+      },
+      { idempotencyKey: `seti_${confirmationTokenId}` }
+    );
+  } catch (err) {
+    if (isStripeError(err) && err.type === "StripeCardError") return { status: "failed", message: err.message };
+    throw err;
+  }
+  return settleCardSetup(inv, si);
+}
+
+/** After 3-D Secure (or a bank redirect): re-read the SetupIntent and start billing if the card was saved. */
+export async function finalizeMonthlyCard(invoiceId: string, setupIntentId: string): Promise<CardSetupResult> {
+  if (!/^seti_[A-Za-z0-9]+$/.test(setupIntentId)) throw new PayError("Unknown card setup.", 400);
+  const found = await getInvoiceWithIntents(invoiceId);
+  if (!found) throw new PayError("Invoice not found.", 404);
+  const si = await stripe().setupIntents.retrieve(setupIntentId, { expand: ["payment_method"] });
+  if (si.metadata?.invoice_id !== invoiceId) throw new PayError("That card setup doesn't belong to this invoice.", 404);
+  return settleCardSetup(found.invoice, si);
+}
+
+async function settleCardSetup(inv: Invoice, si: Stripe.SetupIntent): Promise<CardSetupResult> {
+  switch (si.status) {
+    case "succeeded":
+      return startOnCard(inv, si);
+    case "processing":
+      return { status: "processing" };
+    case "requires_action":
+      if (!si.client_secret) throw new PayError("Stripe asked for verification but sent no client secret.", 502);
+      return { status: "requires_action", clientSecret: si.client_secret, setupIntentId: si.id };
+    case "requires_payment_method":
+      return { status: "failed", message: si.last_setup_error?.message || "The card was declined. Please try another card." };
+    default:
+      return { status: "failed", message: `The card could not be saved (${si.status}).` };
+  }
+}
+
+/**
+ * Bill the missing intervals on a card saved by a SetupIntent. Idempotent like
+ * `ensureSubscriptions`: a live subscription already billing the same thing is adopted (and
+ * moved to this card), never doubled.
+ */
+async function startOnCard(inv: Invoice, si: Stripe.SetupIntent): Promise<CardSetupResult> {
+  const terms = cardTerms(inv);
+  // Already set up (a second tab, a reload after a lost response).
+  if (!terms.length && inv.subscriptions.length && subscriptionsDue(inv)) return { status: "succeeded" };
+  // Voided, edited or a first charge date that passed during verification: the client agreed to other terms.
+  if (cardTermsKey(terms) !== si.metadata?.terms) {
+    // Part of these terms may have started before (monthly in, yearly declined): the rest is unchanged.
+    const agreed = (si.metadata?.terms ?? "").split("|");
+    if (!terms.length || !cardTermsKey(terms).split("|").every((t) => agreed.includes(t))) {
+      throw new PayError("This invoice changed while the card was being verified — please review it and add the card again.", 409);
+    }
+  }
+  const customer = idOf(si.customer);
+  const paymentMethod = idOf(si.payment_method);
+  if (!customer || !paymentMethod) throw new PayError("Stripe didn't keep the card on file — please add it again.", 502);
+  const pm = typeof si.payment_method === "object" ? si.payment_method?.card : null;
+  const card = pm ? { card: { brand: pm.brand, last4: pm.last4 } } : {};
+
+  const s = stripe();
+  const live = (await s.subscriptions.list({ customer, status: "all", limit: 100 })).data.filter((x) => x.status !== "canceled" && x.status !== "incomplete_expired");
+  const paidAtMs = Date.parse(inv.deposit?.paidAt ?? inv.paidAt ?? "");
+  for (const g of missingSubscriptions(inv)) {
+    const term = terms.find((t) => t.interval === g.interval);
+    if (!term) continue;
+    let sub =
+      live.find((x) => x.metadata?.invoice_id === inv.id && x.metadata?.interval === g.interval) ??
+      live.find((x) => billsGroup(x, g, inv.id, paidAtMs));
+    if (sub) {
+      if (idOf(sub.default_payment_method) !== paymentMethod) {
+        sub = await s.subscriptions.update(sub.id, { default_payment_method: paymentMethod, collection_method: "charge_automatically" });
+      }
+    } else {
+      try {
+        sub = await s.subscriptions.create(
+          {
+            ...(await subscriptionParams(inv, g, customer, paymentMethod)),
+            ...(term.chargeNow
+              ? // Charged right away; a decline creates no subscription, so the client can try another card.
+                { payment_behavior: "error_if_incomplete" as const, off_session: true }
+              : { billing_cycle_anchor: Math.floor(Date.parse(term.startsAt) / 1000), proration_behavior: "none" as const }),
+          },
+          { idempotencyKey: `sub_${inv.id}_${g.interval}_${si.id}` }
+        );
+      } catch (err) {
+        if (isStripeError(err) && err.type === "StripeCardError") return { status: "failed", message: err.message };
+        throw err;
+      }
+    }
+    await recordSubscription(inv.id, { ...subscriptionRecord(sub, g, customer), ...card });
+  }
+  return { status: "succeeded" };
 }
 
 /** Dashboard retry: start the subscriptions a paid (or deposit-paid) invoice should have but doesn't. */
@@ -379,7 +521,7 @@ export async function retrySubscriptions(inv: Invoice): Promise<Invoice> {
   const saved = cards.filter((p) => p.customerId).pop() ?? cards[cards.length - 1];
   if (!saved) {
     throw new PayError(
-      "This invoice was paid by check, cash or ACH, so there's no card to bill the monthly to — send a separate card invoice for it, or set the subscription up in Stripe.",
+      "This invoice was paid by check, cash or ACH, so there's no card to bill the monthly to — send the client the monthly card link (Copy card link on its row).",
       409
     );
   }

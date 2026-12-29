@@ -3,7 +3,7 @@ import { InvoiceConflictError } from "./store";
 import { InvoiceInputError } from "./validate";
 import { PayError } from "./payments";
 import { errorMessage } from "../reminders";
-import { configuredInvoiceOrigin, invoiceUrl } from "./origin";
+import { configuredInvoiceOrigin, invoiceUrl, monthlyCardUrl } from "./origin";
 
 /** Map invoice-layer errors to JSON responses with honest messages. */
 export function invoiceErrorResponse(err: unknown, fallback: string): NextResponse {
@@ -28,4 +28,4 @@ export function publicOrigin(req: Request): string {
   return `${proto}://${host}`;
 }
 
-export { invoiceUrl };
+export { invoiceUrl, monthlyCardUrl };
