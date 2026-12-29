@@ -18,7 +18,7 @@ import {
   type GoogleTask,
   type GoogleTaskPatch,
 } from "./google-tasks";
-import type { AppState, Reminder, ReminderMeta, RemindersBackend } from "./types";
+import { isPlanDay, normalizeDayPlans, type AppState, type DayPlans, type Reminder, type ReminderMeta, type RemindersBackend } from "./types";
 
 export interface RemindersView {
   reminders: Reminder[];
@@ -168,16 +168,48 @@ export async function setReminderDone(state: AppState, id: string, done: boolean
   return state;
 }
 
+/** Plans older than this are dropped the next time any plan is saved. */
+const PLAN_KEEP_DAYS = 60;
+
+/** A removed reminder leaves every day plan it was on. */
+function dropFromPlans(plans: DayPlans | undefined, ids: string[]): DayPlans | undefined {
+  if (!plans) return plans;
+  const gone = new Set(ids);
+  return normalizeDayPlans(Object.fromEntries(Object.entries(plans).map(([d, list]) => [d, list.filter((i) => !gone.has(i))])));
+}
+
+/**
+ * Replace the ordered list for one or more days in a single write (moving items
+ * between days is one call, so two saves can never interleave). An empty list
+ * clears that day. Ids the Google sidecar knows by an older name are stored as
+ * the Google task id, the id every later read uses.
+ */
+export function setDayPlans(state: AppState, patch: Record<string, unknown>): AppState {
+  const meta = state.reminderMeta ?? {};
+  const google = googleConnected(state);
+  const incoming = normalizeDayPlans(patch);
+  const next: DayPlans = { ...(state.dayPlans ?? {}) };
+  for (const day of Object.keys(patch)) {
+    if (!isPlanDay(day)) continue;
+    const ids = (incoming[day] ?? []).map((id) => (google ? (googleIdFor(meta, id) ?? id) : id));
+    if (ids.length) next[day] = [...new Set(ids)];
+    else delete next[day];
+  }
+  const cutoff = new Date(Date.now() - PLAN_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
+  for (const day of Object.keys(next)) if (day < cutoff) delete next[day];
+  return { ...state, dayPlans: next };
+}
+
 export async function removeReminder(state: AppState, id: string): Promise<AppState> {
   if (!googleConnected(state)) {
-    return { ...state, reminders: state.reminders.filter((r) => r.id !== id) };
+    return { ...state, reminders: state.reminders.filter((r) => r.id !== id), dayPlans: dropFromPlans(state.dayPlans, [id]) };
   }
   const auth = await requireAuth(state);
   const meta = { ...(state.reminderMeta ?? {}) };
   const gid = googleIdFor(meta, id) ?? id;
   await deleteTask(auth, gid);
   delete meta[gid];
-  return { ...state, reminderMeta: meta };
+  return { ...state, reminderMeta: meta, dayPlans: dropFromPlans(state.dayPlans, [id, gid]) };
 }
 
 /**
@@ -206,6 +238,7 @@ export async function replaceReminders(state: AppState, incoming: Reminder[]): P
 export function clientPayload(state: AppState, view: RemindersView, extra: Record<string, unknown> = {}) {
   return {
     reminders: view.reminders,
+    dayPlans: state.dayPlans ?? {},
     notes: state.notes,
     // Attachments live in file storage now (/api/files), never in this payload.
     attachments: [],

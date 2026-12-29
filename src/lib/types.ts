@@ -50,6 +50,28 @@ export interface CalendarEvent {
   link?: string;
 }
 
+/**
+ * Day plans: for a local "YYYY-MM-DD", the reminder ids to work through, in order.
+ * Lives in the vault for both backends (Google Tasks has no column for it) and
+ * changes only through /api/reminders, never the whole-board post.
+ */
+export type DayPlans = Record<string, string[]>;
+
+const PLAN_DAY = /^\d{4}-\d{2}-\d{2}$/;
+export const isPlanDay = (v: unknown): v is string => typeof v === "string" && PLAN_DAY.test(v);
+
+/** Keep only well-formed days and ids; drop duplicates and empty days. */
+export function normalizeDayPlans(raw: unknown): DayPlans {
+  const out: DayPlans = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [day, ids] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isPlanDay(day) || !Array.isArray(ids)) continue;
+    const clean = [...new Set(ids.filter((i): i is string => typeof i === "string" && i.length > 0 && i.length <= 200))];
+    if (clean.length) out[day] = clean;
+  }
+  return out;
+}
+
 export const REMINDER_PRIORITIES: ReminderPriority[] = ["low", "medium", "high"];
 
 export function isReminderPriority(v: unknown): v is ReminderPriority {
@@ -184,6 +206,8 @@ export interface AppState {
   attachments: Attachment[];
   leads: Lead[];
   customers: Customer[];
+  /** Ordered reminder ids per day. Server-owned: set through /api/reminders only. */
+  dayPlans?: DayPlans;
   /** Only present in the server vault while reminders are backed by Google Tasks. */
   reminderMeta?: Record<string, ReminderMeta>;
   /** Only present in the server vault after the in-app Google connect. */

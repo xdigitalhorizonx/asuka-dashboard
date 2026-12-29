@@ -2,7 +2,7 @@ import { put, list } from "@vercel/blob";
 import { promises as fs } from "fs";
 import path from "path";
 import { googleConfigured } from "./google";
-import { normalizeCustomers, normalizeLeads, type AppState, type GoogleLink, type Reminder, type ReminderMeta } from "./types";
+import { normalizeCustomers, normalizeDayPlans, normalizeLeads, type AppState, type GoogleLink, type Reminder, type ReminderMeta } from "./types";
 
 export const BLOB_PATHNAME = "asuka-command-center/state.json";
 
@@ -115,12 +115,14 @@ function normalize(raw: unknown): AppState {
     parsed.reminderMeta && typeof parsed.reminderMeta === "object"
       ? Object.fromEntries(Object.entries(parsed.reminderMeta).filter(([, m]) => isReminderMeta(m)))
       : undefined;
+  const dayPlans = normalizeDayPlans(parsed.dayPlans);
   return {
     reminders: parsed.reminders ?? [],
     notes: parsed.notes ?? [],
     attachments: parsed.attachments ?? [],
     leads: normalizeLeads(parsed.leads),
     customers: normalizeCustomers(parsed.customers),
+    ...(Object.keys(dayPlans).length ? { dayPlans } : {}),
     ...(meta && Object.keys(meta).length ? { reminderMeta: meta } : {}),
     ...(isGoogleLink(parsed.google) ? { google: parsed.google } : {}),
   };

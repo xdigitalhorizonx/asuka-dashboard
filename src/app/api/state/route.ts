@@ -11,12 +11,14 @@ export const dynamic = "force-dynamic";
 
 /**
  * Server-owned fields the browser must never overwrite: the Google token link, the
- * reminder sidecar, and legacy vault attachments (files live in /api/files now, so a
+ * reminder sidecar, the day plans (they change through /api/reminders), and legacy vault attachments (files live in /api/files now, so a
  * browser copy posting `attachments: []` must not be able to erase anything).
  */
 function serverOwned(current: AppState): Partial<AppState> {
   return {
     attachments: current.attachments,
+    // explicit even when empty, so a stale browser copy can never write a plan
+    dayPlans: current.dayPlans,
     ...(current.reminderMeta ? { reminderMeta: current.reminderMeta } : {}),
     ...(current.google ? { google: current.google } : {}),
   };

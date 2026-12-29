@@ -5,10 +5,12 @@ import { rescueLocalAttachments, uploadDataUrls, type LegacyAttachment } from ".
 import { at } from "./mount";
 import {
   normalizeCustomers,
+  normalizeDayPlans,
   normalizeLeads,
   type AppState,
   type CalendarEvent,
   type Customer,
+  type DayPlans,
   type Lead,
   type Note,
   type Reminder,
@@ -81,6 +83,7 @@ type Remote = { state: AppState; info: RemindersInfo; google?: GoogleStatus };
 function normalize(parsed: Partial<AppState> | null | undefined): AppState {
   return {
     reminders: parsed?.reminders ?? [],
+    dayPlans: normalizeDayPlans(parsed?.dayPlans),
     notes: parsed?.notes ?? [],
     attachments: [],
     leads: normalizeLeads(parsed?.leads),
@@ -171,6 +174,7 @@ type ReminderAction =
   | { action: "upsert"; reminder: Reminder }
   | { action: "set_done"; id: string; done: boolean }
   | { action: "remove"; id: string }
+  | { action: "set_plans"; plans: DayPlans }
   | { action: "migrate_vault" }
   | { action: "discard_vault" };
 
@@ -299,7 +303,7 @@ export function useAsukaStore() {
         }
         skipNextPersist.current = true;
         lastLocalWrite.current = Date.now();
-        setState((s) => ({ ...s, reminders: p.reminders ?? s.reminders }));
+        setState((s) => ({ ...s, reminders: p.reminders ?? s.reminders, dayPlans: p.dayPlans ? normalizeDayPlans(p.dayPlans) : s.dayPlans }));
         setRemindersInfo(infoOf(p));
         if (p.google) setGoogle(p.google);
         setSyncError(null);
@@ -350,6 +354,26 @@ export function useAsukaStore() {
       void reminderCall({ action: "set_done", id, done });
     },
     [optimistic, reminderCall]
+  );
+  /**
+   * Replace the ordered day plan for one or more days ([] clears a day). One call,
+   * one server write, so moving items between days cannot half-apply.
+   */
+  const setDayPlans = useCallback(
+    (plans: DayPlans) => {
+      skipNextPersist.current = true;
+      lastLocalWrite.current = Date.now();
+      setState((s) => {
+        const next: DayPlans = { ...(s.dayPlans ?? {}) };
+        for (const [day, ids] of Object.entries(plans)) {
+          if (ids.length) next[day] = [...new Set(ids)];
+          else delete next[day];
+        }
+        return { ...s, dayPlans: next };
+      });
+      void reminderCall({ action: "set_plans", plans });
+    },
+    [reminderCall]
   );
   const removeReminder = useCallback(
     (id: string) => {
@@ -434,6 +458,7 @@ export function useAsukaStore() {
     updateReminder,
     toggleReminder,
     removeReminder,
+    setDayPlans,
     migrateVaultReminders,
     discardVaultReminders,
     setNotes,

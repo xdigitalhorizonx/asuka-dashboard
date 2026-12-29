@@ -440,6 +440,18 @@ function Reminders({ store, notice, dismissNotice }: { store: Store; notice: str
   const [notes, setNotes] = useState("");
   // Manual by default: only reminders tagged "asuka" can be swept by her full sync.
   const [source, setSource] = useState<"asuka" | "manual">("manual");
+  // Day plan: the day on show, and the reminders picked (in pick order) to add to it.
+  const [planDay, setPlanDay] = useState(localToday());
+  const [picked, setPicked] = useState<string[]>([]);
+  const planIds = (store.dayPlans ?? {})[planDay] ?? [];
+  const livePicked = picked.filter((id) => !planIds.includes(id) && store.reminders.some((r) => r.id === id && !r.done));
+  const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const addPicked = () => {
+    if (!livePicked.length) return;
+    store.setDayPlans({ [planDay]: [...planIds, ...livePicked] });
+    setPicked([]);
+    haptic("save");
+  };
   const list = store.reminders.filter((r) => (filter === "all" ? true : filter === "done" ? r.done : !r.done));
   const google = store.remindersSource === "google";
   const badgeColor = store.remindersError ? "var(--color-danger)" : google ? "var(--color-mint)" : "var(--color-muted)";
@@ -495,6 +507,7 @@ function Reminders({ store, notice, dismissNotice }: { store: Store; notice: str
             <button type="button" className="btn btn-ghost" onClick={dismissNotice} aria-label="Dismiss" style={{ padding: "4px 8px" }}>×</button>
           </div>
         )}
+        <DayPlan store={store} day={planDay} setDay={setPlanDay} picked={livePicked.length} onAdd={addPicked} onClear={() => setPicked([])} />
         <div style={{ display: "flex", gap: 6, marginBottom: 12, alignItems: "center", flexWrap: "wrap" }}>
           {(["all", "active", "done"] as const).map((f) => (
             <button key={f} type="button" onClick={() => setFilter(f)} className={`btn${filter === f ? " btn-primary" : ""}`} aria-pressed={filter === f}>{f.toUpperCase()}</button>
@@ -525,15 +538,156 @@ function Reminders({ store, notice, dismissNotice }: { store: Store; notice: str
         )}
         {list.length === 0 && <p style={{ color: "var(--color-muted)" }}>No reminders in this filter.</p>}
         {list.map((r) => (
-          <ReminderRow key={r.id} r={r} store={store} />
+          <ReminderRow key={r.id} r={r} store={store} pickNo={livePicked.indexOf(r.id) + 1} planned={planIds.includes(r.id)} onPick={() => togglePick(r.id)} />
         ))}
       </div>
     </div>
   );
 }
 
+const shiftDay = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00`);
+  d.setDate(d.getDate() + n);
+  return isoDay(d);
+};
+function dayLabel(day: string): string {
+  const today = localToday();
+  const long = new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  return day === today ? `Today · ${long}` : day === shiftDay(today, 1) ? `Tomorrow · ${long}` : day === shiftDay(today, -1) ? `Yesterday · ${long}` : long;
+}
+
+/**
+ * The priority list for one day: reminders picked below, in the order to work
+ * through them. Numbered, re-orderable, ticked off in place; the first open one
+ * is marked NEXT. Unfinished items from earlier days can be pulled forward.
+ */
+function DayPlan({ store, day, setDay, picked, onAdd, onClear }: { store: Store; day: string; setDay: (d: string) => void; picked: number; onAdd: () => void; onClear: () => void }) {
+  const hue = "var(--color-apricot)";
+  const plans = useMemo(() => store.dayPlans ?? {}, [store.dayPlans]);
+  const byId = useMemo(() => new Map(store.reminders.map((r) => [r.id, r])), [store.reminders]);
+  const items = (plans[day] ?? []).map((id) => byId.get(id)).filter((r): r is Reminder => !!r);
+  const ids = items.map((r) => r.id);
+  const doneCount = items.filter((r) => r.done).length;
+  const nextId = items.find((r) => !r.done)?.id;
+  const today = localToday();
+
+  // Open items still sitting on earlier days' plans (only offered from today onward).
+  const leftover = useMemo(() => {
+    if (day < today) return [] as { from: string; id: string }[];
+    const here = new Set(plans[day] ?? []);
+    const seen = new Set<string>();
+    const out: { from: string; id: string }[] = [];
+    for (const from of Object.keys(plans).filter((d) => d < day).sort()) {
+      for (const id of plans[from]) {
+        const r = byId.get(id);
+        if (!r || r.done || here.has(id) || seen.has(id)) continue;
+        seen.add(id);
+        out.push({ from, id });
+      }
+    }
+    return out;
+  }, [plans, byId, day, today]);
+
+  const save = (next: string[]) => store.setDayPlans({ [day]: next });
+  const move = (i: number, by: number) => {
+    const j = i + by;
+    if (j < 0 || j >= ids.length) return;
+    const next = ids.slice();
+    [next[i], next[j]] = [next[j], next[i]];
+    save(next);
+  };
+  const bringForward = () => {
+    const moving = new Set(leftover.map((l) => l.id));
+    const patch: Record<string, string[]> = { [day]: [...ids, ...leftover.map((l) => l.id)] };
+    for (const from of new Set(leftover.map((l) => l.from))) patch[from] = plans[from].filter((id) => !moving.has(id));
+    store.setDayPlans(patch);
+    haptic("save");
+  };
+
+  const arrow: React.CSSProperties = { padding: "4px 9px", lineHeight: 1 };
+  return (
+    <section className="card" aria-label="Day plan" style={{ padding: 16, marginBottom: 16, borderColor: tint(hue, 40) }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <h2 className="card-title" style={{ margin: 0, color: hue }}>Day plan</h2>
+        <span style={{ fontWeight: 500 }}>{dayLabel(day)}</span>
+        <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+          <button type="button" className="btn" style={arrow} onClick={() => setDay(shiftDay(day, -1))} aria-label="Previous day">‹</button>
+          <input type="date" className="input" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="Plan day" style={{ width: "auto", padding: "5px 8px" }} />
+          <button type="button" className="btn" style={arrow} onClick={() => setDay(shiftDay(day, 1))} aria-label="Next day">›</button>
+          {day !== today && <button type="button" className="btn" onClick={() => setDay(today)}>Today</button>}
+        </span>
+      </div>
+
+      {items.length > 0 && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12 }}>
+          <div role="progressbar" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={doneCount} aria-label="Plan progress" style={{ flex: 1, height: 4, borderRadius: 2, background: tint(hue, 15), overflow: "hidden" }}>
+            <div style={{ width: `${(doneCount / items.length) * 100}%`, height: "100%", background: hue, transition: "width 200ms ease" }} />
+          </div>
+          <span className="label" style={{ color: doneCount === items.length ? "var(--color-mint)" : "var(--color-muted)" }}>
+            {doneCount === items.length ? "All done" : `${doneCount} of ${items.length} done`}
+          </span>
+        </div>
+      )}
+
+      {items.length === 0 ? (
+        <p style={{ margin: "12px 0 0", fontSize: 14, color: "var(--color-muted)" }}>
+          Nothing planned for this day. Press Pick on the reminders below, in the order you want to do them.
+        </p>
+      ) : (
+        <ol style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "grid", gap: 6 }}>
+          {items.map((r, i) => {
+            const isNext = r.id === nextId;
+            return (
+              <li key={r.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "8px 10px", borderRadius: 8, border: `1px solid ${isNext ? tint(hue, 55) : "var(--color-border)"}`, background: isNext ? tint(hue, 8) : undefined, opacity: r.done ? 0.5 : 1 }}>
+                <span aria-hidden style={{ width: 22, textAlign: "center", fontSize: 13, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: isNext ? hue : "var(--color-muted)", flexShrink: 0 }}>{i + 1}</span>
+                <button
+                  type="button"
+                  onClick={() => store.toggleReminder(r.id)}
+                  style={{ width: 18, height: 18, borderRadius: 4, border: `1.5px solid ${priColor(r.priority)}`, background: r.done ? priColor(r.priority) : "transparent", cursor: "pointer", flexShrink: 0 }}
+                  aria-label={r.done ? `Undo: ${r.title}` : `Done: ${r.title}`}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <span style={{ fontWeight: 500, textDecoration: r.done ? "line-through" : undefined }}>{r.title}</span>
+                    {isNext && <span className="label" style={{ color: hue }}>Next</span>}
+                    <span style={{ fontSize: 12, fontWeight: 500, color: priColor(r.priority) }}>{PRI_LABEL[r.priority]}</span>
+                  </div>
+                  {(r.time || (r.dueAt && r.dueAt !== day)) && (
+                    <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--color-muted)" }}>{r.dueAt && r.dueAt !== day ? `due ${r.dueAt}` : ""}{r.time ? `${r.dueAt && r.dueAt !== day ? " · " : ""}${r.time}` : ""}</p>
+                  )}
+                </div>
+                <span style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                  <button type="button" className="btn" style={arrow} disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move up: ${r.title}`}>↑</button>
+                  <button type="button" className="btn" style={arrow} disabled={i === items.length - 1} onClick={() => move(i, 1)} aria-label={`Move down: ${r.title}`}>↓</button>
+                  <button type="button" className="btn btn-ghost" style={arrow} onClick={() => save(ids.filter((id) => id !== r.id))} aria-label={`Take off the plan: ${r.title}`}>×</button>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {(picked > 0 || leftover.length > 0) && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 12 }}>
+          {picked > 0 && (
+            <>
+              <button type="button" className="btn btn-primary" onClick={onAdd}>Add {picked} to this day</button>
+              <button type="button" className="btn btn-ghost" onClick={onClear}>Clear picks</button>
+            </>
+          )}
+          {leftover.length > 0 && (
+            <button type="button" className="btn" onClick={bringForward} style={{ marginLeft: picked > 0 ? "auto" : undefined }}>
+              Bring {leftover.length} unfinished forward
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** One reminder: read view with Edit / Remove, or an in-place editor for every field the new-reminder form has. */
-function ReminderRow({ r, store }: { r: Reminder; store: Store }) {
+function ReminderRow({ r, store, pickNo, planned, onPick }: { r: Reminder; store: Store; pickNo: number; planned: boolean; onPick: () => void }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(r.title);
   const [notes, setNotes] = useState(r.notes);
@@ -602,6 +756,20 @@ function ReminderRow({ r, store }: { r: Reminder; store: Store }) {
         <p style={{ marginTop: 6, fontSize: 13, color: r.dueAt ? "var(--color-accent)" : "var(--color-muted)" }}>{r.dueAt || "no date"}{r.time ? ` · ${r.time}` : ""}</p>
       </div>
       <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
+        {planned ? (
+          <span className="label" style={{ alignSelf: "center", color: "var(--color-apricot)" }}>In plan</span>
+        ) : !r.done ? (
+          <button
+            type="button"
+            onClick={onPick}
+            aria-pressed={pickNo > 0}
+            aria-label={pickNo > 0 ? `Picked number ${pickNo}: ${r.title}. Press to unpick` : `Pick for the day plan: ${r.title}`}
+            className="btn"
+            style={pickNo > 0 ? { color: "var(--color-apricot)", borderColor: "var(--color-apricot)", background: tint("var(--color-apricot)", 12) } : undefined}
+          >
+            {pickNo > 0 ? `Picked ${pickNo}` : "Pick"}
+          </button>
+        ) : null}
         <button type="button" onClick={open} className="btn">Edit</button>
         <button type="button" onClick={() => store.removeReminder(r.id)} className="btn btn-danger">Remove</button>
       </div>

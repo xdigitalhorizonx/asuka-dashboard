@@ -9,6 +9,7 @@ import {
   listReminders,
   migrateVaultReminders,
   removeReminder,
+  setDayPlans,
   setReminderDone,
   upsertReminder,
 } from "@/lib/reminders";
@@ -25,6 +26,7 @@ type Body =
   | { action: "upsert"; reminder: Partial<Reminder> & { id: string; title: string } }
   | { action: "set_done"; id: string; done: boolean }
   | { action: "remove"; id: string }
+  | { action: "set_plans"; plans: Record<string, string[]> }
   | { action: "migrate_vault" }
   | { action: "discard_vault" };
 
@@ -55,6 +57,12 @@ export async function POST(req: Request) {
       case "remove":
         if (typeof body.id !== "string" || !body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
         state = await removeReminder(state, body.id);
+        break;
+      case "set_plans":
+        if (!body.plans || typeof body.plans !== "object" || Array.isArray(body.plans)) {
+          return NextResponse.json({ error: "plans required" }, { status: 400 });
+        }
+        state = setDayPlans(state, body.plans);
         break;
       case "migrate_vault":
         state = await migrateVaultReminders(state);

@@ -98,6 +98,7 @@ export async function POST(req: Request) {
         state = await writeState({
           ...body.state,
           attachments: state.attachments,
+          dayPlans: state.dayPlans,
           ...(google ? { reminders: state.reminders } : {}),
           ...(state.reminderMeta ? { reminderMeta: state.reminderMeta } : {}),
           ...(state.google ? { google: state.google } : {}),
