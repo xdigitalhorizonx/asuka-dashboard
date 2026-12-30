@@ -29,6 +29,7 @@ import {
   type InvoiceDiscount,
   type InvoiceLine,
   type InvoicePayment,
+  type InvoiceSubscription,
   type OfflineMethod,
   type RecurringInterval,
 } from "@/lib/invoice/types";
@@ -514,11 +515,26 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
     }
   }
 
+  /** Card-link billing that is still waiting for a later first charge: charge it today instead. */
+  async function chargeNow(inv: Invoice, sub: InvoiceSubscription) {
+    const per = sub.interval === "month" ? "month" : "year";
+    if (!window.confirm(`Charge ${inv.client.name} ${fmtMoney(sub.amount)} now on the card ending ${sub.card?.last4}? It then repeats every ${per} from today instead of starting ${fmtShortDate(localYmd(sub.startsAt))}.`)) return;
+    setBusy(`charge:${inv.id}`);
+    const r = await jsonFetch<{ invoice: Invoice }>(`/api/invoices/${inv.id}/charge-now`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscriptionId: sub.subscriptionId }),
+    });
+    setBusy(null);
+    setNotice(r.ok ? `${inv.number}: ${fmtMoney(sub.amount)} charged. It repeats every ${per} from today.` : r.data.error || "No answer. Check Stripe before trying again.");
+    await load();
+  }
+
   /** The monthly card link, ready to send. */
   function cardMailto(inv: Invoice): string {
     const first = inv.client.name.split(/\s+/)[0] || "there";
     const subject = `Card for your ${missingText(inv)} with Digital Horizon`;
-    const body = `Hi ${first},\n\nThanks for your payment on invoice ${inv.number}. To keep the ${missingText(inv)} going, please add a card here. The page shows the first charge date before you save it:\n\n${cardLinkFor(inv)}\n\nThank you!\nDigital Horizon`;
+    const body = `Hi ${first},\n\nThanks for your payment on invoice ${inv.number}. To keep the ${missingText(inv)} going, please add a card here. The first charge is made when you save it:\n\n${cardLinkFor(inv)}\n\nThank you!\nDigital Horizon`;
     return `mailto:${encodeURIComponent(inv.client.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   }
 
@@ -772,10 +788,18 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
                     {/* Made by the client approving a live quote (/quote/<id>), not created here. */}
                     {inv.quote ? ` · from a live quote, approved by ${inv.quote.approvedBy}` : ""}
                   </span>
+                  {inv.status !== "void" &&
+                    inv.subscriptions
+                      .filter((x) => x.card && Date.parse(x.startsAt) > Date.now())
+                      .map((x) => (
+                        <button key={x.subscriptionId} type="button" className="btn" disabled={!!rowBusy} onClick={() => void chargeNow(inv, x)} style={{ minHeight: 32, padding: "6px 10px", marginTop: 6 }}>
+                          Charge {fmtMoney(x.amount)} now
+                        </button>
+                      ))}
                   {missingSubs(inv) &&
                     (noCardForSubs(inv) ? (
                       <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--color-amber)", whiteSpace: "normal" }}>
-                        No card on file for the {missingText(inv)}. Send the client the card link to start it.
+                        No card on file for the {missingText(inv)}. Send the client the card link: it charges right away, then repeats.
                         <span style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
                           <a className="btn" href={cardLinkFor(inv)} target="_blank" rel="noopener" style={{ minHeight: 32, padding: "6px 10px", textDecoration: "none" }}>
                             Open card link ↗
