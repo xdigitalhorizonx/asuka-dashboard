@@ -393,7 +393,7 @@ export type CardSetupResult =
 /**
  * Save the client's card and start the subscription for an invoice whose first period was
  * paid without one (a check). `expectedTerms` is what the page showed (`cardTermsKey`): if
- * the price or first charge date differs now, nothing is saved and the page reloads.
+ * the price differs now, nothing is saved and the page reloads.
  */
 export async function addMonthlyCard(invoiceId: string, confirmationTokenId: string, expectedTerms: string, returnUrl: string): Promise<CardSetupResult> {
   if (!/^ctoken_[A-Za-z0-9]+$/.test(confirmationTokenId)) throw new PayError("Invalid card details — please re-enter the card.", 400);
@@ -464,7 +464,7 @@ async function startOnCard(inv: Invoice, si: Stripe.SetupIntent): Promise<CardSe
   const terms = cardTerms(inv);
   // Already set up (a second tab, a reload after a lost response).
   if (!terms.length && inv.subscriptions.length && subscriptionsDue(inv)) return { status: "succeeded" };
-  // Voided, edited or a first charge date that passed during verification: the client agreed to other terms.
+  // Voided or edited during verification: the client agreed to other terms.
   if (cardTermsKey(terms) !== si.metadata?.terms) {
     // Part of these terms may have started before (monthly in, yearly declined): the rest is unchanged.
     const agreed = (si.metadata?.terms ?? "").split("|");
@@ -482,8 +482,6 @@ async function startOnCard(inv: Invoice, si: Stripe.SetupIntent): Promise<CardSe
   const live = (await s.subscriptions.list({ customer, status: "all", limit: 100 })).data.filter((x) => x.status !== "canceled" && x.status !== "incomplete_expired");
   const paidAtMs = Date.parse(inv.deposit?.paidAt ?? inv.paidAt ?? "");
   for (const g of missingSubscriptions(inv)) {
-    const term = terms.find((t) => t.interval === g.interval);
-    if (!term) continue;
     let sub =
       live.find((x) => x.metadata?.invoice_id === inv.id && x.metadata?.interval === g.interval) ??
       live.find((x) => billsGroup(x, g, inv.id, paidAtMs));
@@ -496,10 +494,9 @@ async function startOnCard(inv: Invoice, si: Stripe.SetupIntent): Promise<CardSe
         sub = await s.subscriptions.create(
           {
             ...(await subscriptionParams(inv, g, customer, paymentMethod)),
-            ...(term.chargeNow
-              ? // Charged right away; a decline creates no subscription, so the client can try another card.
-                { payment_behavior: "error_if_incomplete" as const, off_session: true }
-              : { billing_cycle_anchor: Math.floor(Date.parse(term.startsAt) / 1000), proration_behavior: "none" as const }),
+            // Charged right away; a decline creates no subscription, so the client can try another card.
+            payment_behavior: "error_if_incomplete",
+            off_session: true,
           },
           { idempotencyKey: `sub_${inv.id}_${g.interval}_${si.id}` }
         );
@@ -707,4 +704,33 @@ export async function invoicePaymentForCharge(
     await notifyQuotePaid(invoiceId, payment);
   }
   return { invoice: (await getInvoiceWithIntents(invoiceId))?.invoice ?? found.invoice, payment };
+}
+
+/**
+ * Dashboard "Charge now": a subscription from the monthly card link whose first charge is
+ * still ahead is charged today instead, and bills every period from today. Safe to repeat:
+ * once its billing date is no longer in the future nothing is charged again.
+ */
+export async function chargeSubscriptionNow(inv: Invoice, subscriptionId: string): Promise<Invoice> {
+  const rec = inv.subscriptions.find((x) => x.subscriptionId === subscriptionId);
+  if (!rec?.card) throw new PayError("That subscription isn't one started from the card link.", 404);
+  if (inv.status === "void") throw new PayError("This invoice is void.", 409);
+  const s = stripe();
+  let sub = await s.subscriptions.retrieve(subscriptionId);
+  if (sub.status !== "active") throw new PayError(`The subscription is ${sub.status} in Stripe, so it wasn't charged.`, 409);
+  if (sub.billing_cycle_anchor * 1000 > Date.now()) {
+    try {
+      sub = await s.subscriptions.update(
+        subscriptionId,
+        { billing_cycle_anchor: "now", proration_behavior: "none", payment_behavior: "error_if_incomplete", off_session: true },
+        // The old billing date: a double click repeats this key; ten minutes on, a declined card can be tried again.
+        { idempotencyKey: `now_${subscriptionId}_${sub.billing_cycle_anchor}_${Math.floor(Date.now() / 600_000)}` }
+      );
+    } catch (err) {
+      if (isStripeError(err) && err.type === "StripeCardError") throw new PayError(`The card wasn't charged: ${err.message}`, 402);
+      throw err;
+    }
+  }
+  await recordSubscription(inv.id, { ...rec, startsAt: new Date(sub.billing_cycle_anchor * 1000).toISOString(), revisedAt: new Date().toISOString() });
+  return refreshed(inv.id);
 }

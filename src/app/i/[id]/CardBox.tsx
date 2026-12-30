@@ -10,8 +10,8 @@ import s from "../invoice.module.css";
 
 type Phase = "loading" | "entering" | "saving" | "processing" | "unavailable";
 type Result = { status: "succeeded" | "processing" | "requires_action" | "failed"; clientSecret?: string; setupIntentId?: string; message?: string };
-/** `from` is the first charge date, formatted by the server; "" = charged as the card is added. */
-type Term = { interval: "month" | "year"; amount: number; from: string };
+/** Charged as the card is added, then every interval. */
+type Term = { interval: "month" | "year"; amount: number };
 
 /**
  * The monthly card link (/invoice/<id>?card=monthly): takes a card for the invoice's
@@ -142,9 +142,7 @@ export function CardBox(props: {
   }
 
   const busy = phase === "saving";
-  const later = terms.filter((t) => t.from);
-  const now = terms.filter((t) => !t.from);
-  const nowTotal = now.reduce((sum, t) => sum + t.amount, 0);
+  const today = terms.reduce((sum, t) => sum + t.amount, 0);
 
   return (
     <>
@@ -189,9 +187,7 @@ export function CardBox(props: {
               </div>
             ))}
             <p className={s.payHint} data-testid="card-terms">
-              {now.length > 0 && `${money(nowTotal)} is charged today, then every ${now.map((t) => t.interval).join(" and ")}. `}
-              {later.length > 0 &&
-                `${now.length ? "" : "Nothing is charged today. "}${later.map((t) => `First ${money(t.amount)} charge ${t.from}, then every ${t.interval}`).join("; ")}. `}
+              {money(today)} is charged today, then {terms.map((t) => `${money(t.amount)} every ${t.interval}`).join(" and ")}.{" "}
               To change or cancel, email {contactEmail}.
             </p>
 
@@ -210,10 +206,8 @@ export function CardBox(props: {
                   <span className={s.spinner} aria-hidden="true" />
                   Working…
                 </>
-              ) : now.length ? (
-                `Save card and pay ${money(nowTotal)}`
               ) : (
-                "Save card"
+                `Save card and pay ${money(today)}`
               )}
             </button>
             <p className={s.payHint} style={{ margin: "10px 0 0" }}>

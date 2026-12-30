@@ -155,6 +155,8 @@ export interface InvoiceSubscription {
   livemode?: boolean;
   /** The card it bills, when the client added one just for it (the monthly card link). */
   card?: { brand: string; last4: string };
+  /** Set when "Charge now" moved the billing date: this record replaces the first one. */
+  revisedAt?: string;
 }
 
 export type InvoiceStatus = "open" | "paid" | "void";
@@ -400,31 +402,21 @@ export interface CardTerm {
   interval: RecurringInterval;
   /** Dollars per period. */
   amount: number;
-  /** First charge (ISO): one period after the first period was paid for, or now when that has passed. */
-  startsAt: string;
-  /** That date has already passed, so the first charge is made as the card is added. */
-  chargeNow: boolean;
 }
 
 /**
  * The monthly card link (/invoice/<id>?card=monthly): what's still to be billed automatically
  * on an invoice whose first period is paid, e.g. by check. Empty when there's nothing to set
- * up. Periods missed before the card is added are never back-billed.
+ * up. The first charge is made as the card is added, then every period from that day.
  */
-export function cardTerms(inv: Invoice, now: Date = new Date()): CardTerm[] {
-  const paidAt = inv.deposit?.paidAt ?? inv.paidAt;
-  if (!subscriptionsDue(inv) || !paidAt) return [];
-  return missingSubscriptions(inv).map((g) => {
-    // Stripe needs the first charge to be in the future; ten minutes is the margin for that.
-    const chargeNow = addPeriod(new Date(paidAt), g.interval).getTime() < now.getTime() + 10 * 60_000;
-    const startsAt = (chargeNow ? now : firstChargeAt(new Date(paidAt), g.interval, now)).toISOString();
-    return { interval: g.interval, amount: g.amount, startsAt, chargeNow };
-  });
+export function cardTerms(inv: Invoice): CardTerm[] {
+  if (!subscriptionsDue(inv)) return [];
+  return missingSubscriptions(inv).map((g) => ({ interval: g.interval, amount: g.amount }));
 }
 
 /** The terms a client agreed to, as one string the page sends back and the server compares. */
 export function cardTermsKey(terms: CardTerm[]): string {
-  return terms.map((t) => `${t.interval}:${toCents(t.amount)}:${t.chargeNow ? "now" : localYmd(t.startsAt)}`).join("|");
+  return terms.map((t) => `${t.interval}:${toCents(t.amount)}:now`).join("|");
 }
 
 /** Fold a version + its payments into what the dashboard and public page show. */
@@ -449,7 +441,13 @@ export function deriveInvoice(doc: InvoiceDoc, payments: InvoicePayment[], subsc
     ? { percent: doc.depositPercent as number, ...split, ...(depositPaidAt ? { paidAt: depositPaidAt } : {}) }
     : undefined;
   const dueNow = status !== "open" ? 0 : deposit && paid < deposit.now ? round2(deposit.now - paid) : balance;
-  const subs = subscriptions.slice().sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+  // One entry per subscription: its latest record.
+  const latest = new Map<string, InvoiceSubscription>();
+  for (const sub of subscriptions) {
+    const had = latest.get(sub.subscriptionId);
+    if (!had || (sub.revisedAt ?? "") > (had.revisedAt ?? "")) latest.set(sub.subscriptionId, sub);
+  }
+  const subs = [...latest.values()].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
   return { ...doc, payments: sorted, subscriptions: subs, paid, balance, dueNow, ...(deposit ? { deposit } : {}), status, ...(paidAt ? { paidAt } : {}) };
 }
 

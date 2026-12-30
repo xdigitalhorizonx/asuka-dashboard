@@ -359,7 +359,7 @@ export default async function InvoicePage({ params, searchParams }: Props) {
             {cardBox && (pay.ready || cardActive) ? (
               <CardBox
                 invoiceId={inv.id}
-                terms={terms.map((t) => ({ interval: t.interval, amount: t.amount, from: t.chargeNow ? "" : fmtLongDate(localYmd(t.startsAt)) }))}
+                terms={terms}
                 termsKey={cardTermsKey(terms)}
                 active={cardActive}
                 publishableKey={stripePublishableKey()}
