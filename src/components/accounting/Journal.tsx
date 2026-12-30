@@ -14,6 +14,7 @@ const KIND_LABEL: Record<string, string> = {
   invoice: "Invoice",
   payment: "Payment",
   stripe: "Stripe",
+  payroll: "Payroll",
   reversal: "Reversal",
 };
 

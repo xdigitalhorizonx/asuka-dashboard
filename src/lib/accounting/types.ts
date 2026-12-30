@@ -40,6 +40,13 @@ export const ACCT = {
   refunds: "4090",
   otherIncome: "4800",
   surcharge: "4900",
+  payrollFederal: "2200",
+  payrollFuta: "2210",
+  payrollNvUi: "2220",
+  payrollNvMbt: "2230",
+  netWages: "2250",
+  wages: "5100",
+  payrollTax: "5150",
   merchantFees: "6100",
   uncatExpense: "6990",
 } as const;
@@ -53,6 +60,11 @@ export const DEFAULT_ACCOUNTS: Account[] = [
   { code: "1590", name: "Accumulated depreciation", type: "asset" },
   { code: "2000", name: "Accounts payable", type: "liability", system: true },
   { code: "2100", name: "Credit card", type: "liability" },
+  { code: "2200", name: "Federal payroll taxes payable", type: "liability", system: true, note: "Withheld income tax, Social Security and Medicare (Form 941)." },
+  { code: "2210", name: "Federal unemployment (FUTA) payable", type: "liability", system: true, note: "Form 940." },
+  { code: "2220", name: "Nevada unemployment tax payable", type: "liability", system: true, note: "UI and CEP, paid to DETR each quarter." },
+  { code: "2230", name: "Nevada Modified Business Tax payable", type: "liability", system: true, note: "Only on wages over $50,000 in a quarter." },
+  { code: "2250", name: "Net wages payable", type: "liability", system: true, note: "Paychecks recorded, not yet matched to the bank." },
   { code: "2300", name: "Customer deposits (deferred revenue)", type: "liability", note: "Prepaid work not yet delivered." },
   { code: "2500", name: "Loans payable", type: "liability" },
   { code: "3000", name: "Owner contributions", type: "equity", system: true },
@@ -64,6 +76,8 @@ export const DEFAULT_ACCOUNTS: Account[] = [
   { code: "4800", name: "Other income", type: "income", system: true },
   { code: "4900", name: "Card surcharge income", type: "income", system: true },
   { code: "5000", name: "Contractors", type: "expense" },
+  { code: "5100", name: "Wages & salaries", type: "expense", system: true, note: "Gross W-2 wages." },
+  { code: "5150", name: "Payroll taxes (employer)", type: "expense", system: true, note: "The company's share: Social Security, Medicare, FUTA, Nevada." },
   { code: "6000", name: "Software & subscriptions", type: "expense" },
   { code: "6050", name: "Hosting & infrastructure", type: "expense" },
   { code: "6100", name: "Merchant processing fees", type: "expense", system: true },
@@ -100,6 +114,7 @@ export type EntryKind =
   | "invoice"
   | "payment"
   | "stripe"
+  | "payroll"
   | "reversal";
 
 export interface EntrySource {

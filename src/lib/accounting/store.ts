@@ -9,6 +9,7 @@ import {
   type StoredObject,
 } from "../blobstore";
 import { reversalOf, reversedIds, validateEntry } from "./ledger";
+import { DEFAULT_PAYROLL_SETTINGS, type Paycheck, type PayrollSettings } from "./payroll";
 import { DEFAULT_ACCOUNTS, type Account, type BankLink, type BankTxn, type JournalEntry, type PeriodLock, type Rule } from "./types";
 
 /**
@@ -20,6 +21,8 @@ import { DEFAULT_ACCOUNTS, type Account, type BankLink, type BankTxn, type Journ
  *   accounting/bank/holder.json      the Stripe customer the bank link belongs to
  *   accounting/rules/<id>.json       auto-categorize rules (deletable)
  *   accounting/locks/<through>.json  period closes; the latest date wins
+ *   accounting/payroll/check-<id>.json     one recorded paycheck (voided by reversing its entry)
+ *   accounting/payroll/settings-<ts>.json  payroll rates; the latest wins
  *
  * Writing a journal id that already exists fails (allowOverwrite is off), which is what
  * makes the importers idempotent: the same invoice / charge / bank line can't be booked twice.
@@ -31,6 +34,7 @@ const ACCOUNTS = `${P}accounts/`;
 const BANK = `${P}bank/`;
 const RULES = `${P}rules/`;
 const LOCKS = `${P}locks/`;
+const PAYROLL = `${P}payroll/`;
 
 const jsonType = { contentType: "application/json" };
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -294,4 +298,33 @@ export async function deleteRule(id: string): Promise<void> {
   const objs = (await listObjects(`${RULES}${id}`)).filter((o) => o.pathname === `${RULES}${id}.json`);
   await deleteObjects(objs);
   for (const o of objs) cache.delete(o.pathname);
+}
+
+/* ───────── payroll ───────── */
+
+/** Every paycheck ever recorded, oldest first. A voided one is still here: its entry is reversed. */
+export async function listPaychecks(): Promise<Paycheck[]> {
+  return (await readAll<Paycheck>(PAYROLL + "check-")).sort((a, b) => (a.payDate === b.payDate ? (a.createdAt < b.createdAt ? -1 : 1) : a.payDate < b.payDate ? -1 : 1));
+}
+
+export const newPaycheckId = () => randomId(14);
+/** The journal entry a paycheck books. One paycheck, one entry, so it can't be booked twice. */
+export const paycheckEntryId = (id: string) => `pay_${id}`;
+
+export async function savePaycheck(p: Paycheck): Promise<void> {
+  if (!ID_RE.test(p.id)) throw new Error("bad paycheck id");
+  await putObject(`${PAYROLL}check-${p.id}.json`, JSON.stringify(p), jsonType);
+}
+
+interface SettingsRecord extends PayrollSettings {
+  at: string;
+}
+
+export async function payrollSettings(): Promise<PayrollSettings> {
+  const latest = (await readAll<SettingsRecord>(PAYROLL + "settings-")).sort((a, b) => (a.at < b.at ? -1 : 1)).pop();
+  return latest ? { nvUiRate: latest.nvUiRate } : DEFAULT_PAYROLL_SETTINGS;
+}
+
+export async function savePayrollSettings(s: PayrollSettings): Promise<void> {
+  await putObject(`${PAYROLL}settings-${Date.now()}.json`, JSON.stringify({ ...s, at: nowIso() } satisfies SettingsRecord), jsonType);
 }

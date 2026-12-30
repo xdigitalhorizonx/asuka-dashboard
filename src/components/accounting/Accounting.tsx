@@ -11,12 +11,14 @@ import { Bank } from "./Bank";
 import { Journal } from "./Journal";
 import { Reports } from "./Reports";
 import { Chart } from "./Chart";
+import { Payroll } from "./Payroll";
 import "./accounting.css";
 
-type Sub = "overview" | "bank" | "journal" | "reports" | "chart";
+type Sub = "overview" | "bank" | "payroll" | "journal" | "reports" | "chart";
 const SUBS: { id: Sub; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "bank", label: "Bank" },
+  { id: "payroll", label: "Payroll" },
   { id: "journal", label: "Journal" },
   { id: "reports", label: "Reports" },
   { id: "chart", label: "Accounts" },
@@ -157,7 +159,7 @@ export function Accounting() {
         </div>
       )}
 
-      {sub === "overview" ? <Overview ctx={ctx} go={setSub} sync={() => sync(true)} syncing={syncing} /> : sub === "bank" ? <Bank ctx={ctx} /> : sub === "journal" ? <Journal ctx={ctx} /> : sub === "reports" ? <Reports ctx={ctx} /> : <Chart ctx={ctx} />}
+      {sub === "overview" ? <Overview ctx={ctx} go={setSub} sync={() => sync(true)} syncing={syncing} /> : sub === "bank" ? <Bank ctx={ctx} /> : sub === "payroll" ? <Payroll ctx={ctx} /> : sub === "journal" ? <Journal ctx={ctx} /> : sub === "reports" ? <Reports ctx={ctx} /> : <Chart ctx={ctx} />}
     </div>
   );
 }

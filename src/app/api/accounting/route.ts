@@ -3,6 +3,8 @@ import { listInvoices } from "@/lib/invoice/store";
 import { toCents } from "@/lib/invoice/types";
 import { applyRules, categorizeSameName, categorizeTxn, checkBankBalance, importCsv, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
 import { EntryError } from "@/lib/accounting/ledger";
+import { PayrollError } from "@/lib/accounting/payroll";
+import { addPaycheck, paycheckStates, setNvUiRate, voidPaycheck } from "@/lib/accounting/payroll-server";
 import {
   addAccount,
   addEntry,
@@ -13,8 +15,10 @@ import {
   listBankLinks,
   listBankTxns,
   listEntries,
+  listPaychecks,
   listRules,
   lockedThrough,
+  payrollSettings,
   reverseEntry,
   latestBankBalances,
   setDirection,
@@ -31,7 +35,7 @@ export const maxDuration = 60;
 const NO_STORE = { "Cache-Control": "no-store" };
 
 function fail(e: unknown, status = 400) {
-  const known = e instanceof EntryError || (e instanceof Error && !(e as { status?: number }).status && status === 400);
+  const known = e instanceof EntryError || e instanceof PayrollError || (e instanceof Error && !(e as { status?: number }).status && status === 400);
   if (!known) console.error("accounting", e);
   return NextResponse.json({ error: e instanceof Error ? e.message : "failed" }, { status: known ? 400 : 502, headers: NO_STORE });
 }
@@ -40,7 +44,7 @@ function fail(e: unknown, status = 400) {
 export async function GET() {
   try {
     if (storeMode() === "none") return NextResponse.json({ error: "Storage isn't configured (BLOB_READ_WRITE_TOKEN)." }, { status: 503, headers: NO_STORE });
-    const [accounts, entries, links, txns, rules, locked, invoices] = await Promise.all([
+    const [accounts, entries, links, txns, rules, locked, invoices, paychecks, payroll] = await Promise.all([
       listAccounts(),
       listEntries(),
       listBankLinks(),
@@ -48,6 +52,8 @@ export async function GET() {
       listRules(),
       lockedThrough(),
       listInvoices(),
+      listPaychecks(),
+      payrollSettings(),
     ]);
     const stored = await latestBankBalances(); // last balance someone checked; never calls Stripe
     const key = stripeKey();
@@ -59,6 +65,8 @@ export async function GET() {
         txns,
         rules,
         lockedThrough: locked,
+        paychecks: paycheckStates(paychecks, entries),
+        payroll,
         // Only what A/R aging needs from an invoice.
         invoices: invoices
           .filter((i) => i.status === "open")
@@ -142,6 +150,16 @@ export async function POST(req: Request) {
       case "confirm_direction":
         await setDirection(String(b.fcAccountId ?? ""), b.flip === true);
         return NextResponse.json({ ok: true }, { headers: NO_STORE });
+      case "add_paycheck":
+        return NextResponse.json(
+          await addPaycheck({ employee: String(b.employee ?? ""), payDate: String(b.payDate ?? ""), grossCents: Number(b.grossCents), fedWithholdCents: Number(b.fedWithholdCents) || 0 }),
+          { headers: NO_STORE }
+        );
+      case "void_paycheck":
+        await voidPaycheck(String(b.id ?? ""));
+        return NextResponse.json({ ok: true }, { headers: NO_STORE });
+      case "payroll_settings":
+        return NextResponse.json({ payroll: await setNvUiRate(Number(b.nvUiRate)) }, { headers: NO_STORE });
       case "unlink":
         await unlinkBank(String(b.fcAccountId ?? ""));
         return NextResponse.json({ ok: true }, { headers: NO_STORE });
