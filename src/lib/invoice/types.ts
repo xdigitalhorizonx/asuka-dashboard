@@ -155,7 +155,9 @@ export interface InvoiceSubscription {
   livemode?: boolean;
   /** The card it bills, when the client added one just for it (the monthly card link). */
   card?: { brand: string; last4: string };
-  /** Set when "Charge now" moved the billing date: this record replaces the first one. */
+  /** Card link: when Stripe reported the first charge paid. Absent = not charged yet. */
+  chargedAt?: string;
+  /** Set when "Charge now" updated this record: the newest one replaces the others. */
   revisedAt?: string;
 }
 

@@ -401,8 +401,8 @@ proposal from the row menu.
   invoice whose first period is paid but has no subscription yet. The page asks for a card for the
   recurring lines only (a Stripe SetupIntent, no charge on the invoice), then starts the subscription:
   the first charge is made as the card is saved, then every period from that day. The page states this
-  first. `POST /api/public/invoices/<id>/card`. A card-link subscription still waiting for a later first
-  charge gets *Charge $X now* on its row (`POST /api/invoices/<id>/charge-now`, dashboard login only).
+  first. `POST /api/public/invoices/<id>/card`. A card-link subscription whose first charge Stripe
+  hasn't reported paid gets *Charge $X now* on its row (`POST /api/invoices/<id>/charge-now`, dashboard login only).
 - **Storage** (`src/lib/invoice/store.ts`) never overwrites anything: every edit/void writes
   `invoices/<id>/doc-<version>.json`, card payments are `pay-<pi>.json` and recorded ones
   `pay-off_<id>.json`, invoice numbers (`DH-1001`, …) are claimed as `invoice-numbers/<n>.json`.
