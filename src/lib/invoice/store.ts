@@ -18,7 +18,7 @@ import { deriveInvoice, invoiceTotals, round2, type Invoice, type InvoiceDoc, ty
  *                                   dashboard (the only kind of payment that can be removed)
  *   invoices/<id>/pi-<pi>.json      PaymentIntents started for the invoice (for reuse / reconciliation)
  *   invoices/<id>/sub-<sub>.json    Stripe subscription started for the invoice's recurring lines
- *   invoices/<id>/sub-<sub>-<ms>.json  the same subscription after "Charge now" moved its billing date
+ *   invoices/<id>/sub-<sub>-<ms>.json  the same subscription after "Charge now"
  *   invoice-numbers/<n>.json        claim for invoice number DH-<n> (unique by construction).
  *                                   It holds no invoice id: these paths are sequential, and the
  *                                   24-char id is the only secret guarding a public invoice link.
@@ -215,7 +215,7 @@ export async function deleteRecordedPayment(invoiceId: string, paymentId: string
 
 /** Idempotent: one record per Stripe subscription, however many paths report it. */
 export async function recordSubscription(invoiceId: string, sub: InvoiceSubscription): Promise<boolean> {
-  const p = `${INVOICES_PREFIX}${invoiceId}/sub-${sub.subscriptionId}${sub.revisedAt ? `-${Date.parse(sub.startsAt)}` : ""}.json`;
+  const p = `${INVOICES_PREFIX}${invoiceId}/sub-${sub.subscriptionId}${sub.revisedAt ? `-${Date.parse(sub.revisedAt)}` : ""}.json`;
   try {
     await putObject(p, JSON.stringify(sub), { contentType: "application/json" });
     jsonCache.set(p, sub);

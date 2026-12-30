@@ -515,10 +515,10 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
     }
   }
 
-  /** Card-link billing that is still waiting for a later first charge: charge it today instead. */
+  /** Card-link billing whose first charge hasn't been taken yet: take it now. */
   async function chargeNow(inv: Invoice, sub: InvoiceSubscription) {
     const per = sub.interval === "month" ? "month" : "year";
-    if (!window.confirm(`Charge ${inv.client.name} ${fmtMoney(sub.amount)} now on the card ending ${sub.card?.last4}? It then repeats every ${per} from today instead of starting ${fmtShortDate(localYmd(sub.startsAt))}.`)) return;
+    if (!window.confirm(`Charge ${inv.client.name} ${fmtMoney(sub.amount)} now on the card ending ${sub.card?.last4}? It then repeats every ${per}.`)) return;
     setBusy(`charge:${inv.id}`);
     const r = await jsonFetch<{ invoice: Invoice }>(`/api/invoices/${inv.id}/charge-now`, {
       method: "POST",
@@ -526,7 +526,7 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
       body: JSON.stringify({ subscriptionId: sub.subscriptionId }),
     });
     setBusy(null);
-    setNotice(r.ok ? `${inv.number}: ${fmtMoney(sub.amount)} charged. It repeats every ${per} from today.` : r.data.error || "No answer. Check Stripe before trying again.");
+    setNotice(r.ok ? `${inv.number}: Stripe confirmed the ${fmtMoney(sub.amount)} charge. It repeats every ${per}.` : r.data.error || "No answer. Check Stripe before trying again.");
     await load();
   }
 
@@ -790,7 +790,7 @@ export function Invoices({ customers, leads }: { customers: Customer[]; leads: L
                   </span>
                   {inv.status !== "void" &&
                     inv.subscriptions
-                      .filter((x) => x.card && Date.parse(x.startsAt) > Date.now())
+                      .filter((x) => x.card && !x.chargedAt)
                       .map((x) => (
                         <button key={x.subscriptionId} type="button" className="btn" disabled={!!rowBusy} onClick={() => void chargeNow(inv, x)} style={{ minHeight: 32, padding: "6px 10px", marginTop: 6 }}>
                           Charge {fmtMoney(x.amount)} now

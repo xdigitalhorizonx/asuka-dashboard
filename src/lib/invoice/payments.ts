@@ -5,6 +5,7 @@ import { notifyQuotePaid } from "./notify";
 import { getInvoiceWithIntents, recordPayment, recordPaymentIntent, recordSubscription, type PaymentIntentRecord } from "./store";
 import { cardFeeAllCards, effectiveCardFeePercent } from "./validate";
 import {
+  addPeriod,
   cardFee,
   cardTerms,
   cardTermsKey,
@@ -497,6 +498,7 @@ async function startOnCard(inv: Invoice, si: Stripe.SetupIntent): Promise<CardSe
             // Charged right away; a decline creates no subscription, so the client can try another card.
             payment_behavior: "error_if_incomplete",
             off_session: true,
+            expand: ["latest_invoice"],
           },
           { idempotencyKey: `sub_${inv.id}_${g.interval}_${si.id}` }
         );
@@ -505,7 +507,9 @@ async function startOnCard(inv: Invoice, si: Stripe.SetupIntent): Promise<CardSe
         throw err;
       }
     }
-    await recordSubscription(inv.id, { ...subscriptionRecord(sub, g, customer), ...card });
+    const first = typeof sub.latest_invoice === "object" ? sub.latest_invoice : null;
+    const charged = first?.status === "paid" && first.amount_paid > 0 ? { chargedAt: new Date().toISOString() } : {};
+    await recordSubscription(inv.id, { ...subscriptionRecord(sub, g, customer), ...card, ...charged });
   }
   return { status: "succeeded" };
 }
@@ -706,10 +710,20 @@ export async function invoicePaymentForCharge(
   return { invoice: (await getInvoiceWithIntents(invoiceId))?.invoice ?? found.invoice, payment };
 }
 
+/** The Stripe invoice that already took this subscription's first charge, if any. */
+async function paidFirstCharge(sub: Stripe.Subscription): Promise<Stripe.Invoice | undefined> {
+  return (await stripe().invoices.list({ subscription: sub.id, limit: 100 })).data.find((x) => x.amount_paid > 0);
+}
+
 /**
- * Dashboard "Charge now": a subscription from the monthly card link whose first charge is
- * still ahead is charged today instead, and bills every period from today. Safe to repeat:
- * once its billing date is no longer in the future nothing is charged again.
+ * Dashboard "Charge now": take the first charge of a card-link subscription that hasn't had
+ * one, then bill every period from today.
+ *
+ * Moving `billing_cycle_anchor` to now does NOT charge a subscription in Stripe's flexible
+ * billing mode (the default for new ones), so the first period is billed on its own Stripe
+ * invoice. There is only ever one per subscription (found again by metadata), and Stripe lets
+ * an invoice be paid once, so retries and double clicks can't charge twice. It's reported as
+ * charged only when Stripe says that invoice is paid.
  */
 export async function chargeSubscriptionNow(inv: Invoice, subscriptionId: string): Promise<Invoice> {
   const rec = inv.subscriptions.find((x) => x.subscriptionId === subscriptionId);
@@ -718,19 +732,67 @@ export async function chargeSubscriptionNow(inv: Invoice, subscriptionId: string
   const s = stripe();
   let sub = await s.subscriptions.retrieve(subscriptionId);
   if (sub.status !== "active") throw new PayError(`The subscription is ${sub.status} in Stripe, so it wasn't charged.`, 409);
-  if (sub.billing_cycle_anchor * 1000 > Date.now()) {
-    try {
+  const customer = idOf(sub.customer);
+  const paymentMethod = idOf(sub.default_payment_method);
+  const cents = sub.items.data.reduce((sum, it) => sum + (it.price.unit_amount ?? 0) * (it.quantity ?? 1), 0);
+  if (!customer || !paymentMethod || cents <= 0) throw new PayError("The subscription has no card or price in Stripe, so it wasn't charged.", 409);
+
+  if (!(await paidFirstCharge(sub))) {
+    let bill: Stripe.Invoice | undefined;
+    for await (const x of s.invoices.list({ customer, limit: 100 })) {
+      if (x.metadata?.first_charge_for === sub.id && x.status !== "void") {
+        bill = x;
+        break;
+      }
+    }
+    const text = `${inv.number} · ${inv.client.name} · first ${rec.interval}`.slice(0, 500);
+    bill ??= await s.invoices.create(
+      {
+        customer,
+        currency: "usd",
+        collection_method: "charge_automatically",
+        // Only this button charges it; Stripe doesn't retry a declined card by itself.
+        auto_advance: false,
+        default_payment_method: paymentMethod,
+        pending_invoice_items_behavior: "exclude",
+        description: text,
+        metadata: { first_charge_for: sub.id, crm_invoice_number: inv.number, source: "central-dogma-invoice" },
+      },
+      { idempotencyKey: `first_${sub.id}` }
+    );
+    const billId = bill.id as string;
+    // A repeated create answers with the invoice as it was when first made: read it as it is now.
+    bill = await s.invoices.retrieve(billId);
+    if (bill.status === "draft") {
+      if (bill.total === 0) {
+        await s.invoiceItems.create({ customer, invoice: billId, amount: cents, currency: "usd", description: text }, { idempotencyKey: `first_item_${sub.id}` });
+      }
+      bill = await s.invoices.finalizeInvoice(billId, { auto_advance: false });
+    }
+    if (bill.total !== cents) throw new PayError("The Stripe invoice doesn't match the subscription price, so the card wasn't charged. Check it in Stripe.", 409);
+    if (bill.status === "open") {
+      try {
+        bill = await s.invoices.pay(billId, { payment_method: paymentMethod, off_session: true });
+      } catch (err) {
+        if (isStripeError(err) && err.type === "StripeCardError") throw new PayError(`The card wasn't charged: ${err.message}`, 402);
+        throw err;
+      }
+    }
+    if (bill.status !== "paid" || bill.amount_paid !== cents) throw new PayError(`Stripe hasn't confirmed the charge (invoice ${bill.number ?? billId} is ${bill.status}). Check it in Stripe.`, 502);
+    if (sub.billing_cycle_anchor * 1000 > Date.now()) {
+      // Paid for the period starting today, so the next charge is one period from now. In the
+      // classic billing mode this update would itself charge again, so there it moves by trial.
+      const flexible = sub.billing_mode?.type === "flexible";
       sub = await s.subscriptions.update(
-        subscriptionId,
-        { billing_cycle_anchor: "now", proration_behavior: "none", payment_behavior: "error_if_incomplete", off_session: true },
-        // The old billing date: a double click repeats this key; ten minutes on, a declined card can be tried again.
-        { idempotencyKey: `now_${subscriptionId}_${sub.billing_cycle_anchor}_${Math.floor(Date.now() / 600_000)}` }
+        sub.id,
+        flexible
+          ? { billing_cycle_anchor: "now", proration_behavior: "none" }
+          : { trial_end: Math.floor(addPeriod(new Date(), rec.interval).getTime() / 1000), proration_behavior: "none" }
       );
-    } catch (err) {
-      if (isStripeError(err) && err.type === "StripeCardError") throw new PayError(`The card wasn't charged: ${err.message}`, 402);
-      throw err;
     }
   }
-  await recordSubscription(inv.id, { ...rec, startsAt: new Date(sub.billing_cycle_anchor * 1000).toISOString(), revisedAt: new Date().toISOString() });
+  const now = new Date().toISOString();
+  const moved = sub.billing_cycle_anchor * 1000 <= Date.now();
+  await recordSubscription(inv.id, { ...rec, ...(moved ? { startsAt: new Date(sub.billing_cycle_anchor * 1000).toISOString() } : {}), chargedAt: now, revisedAt: now });
   return refreshed(inv.id);
 }
