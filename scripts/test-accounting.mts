@@ -1,5 +1,5 @@
 /**
- * Accounting checks — ledger math, reports, reversals, period close and the invoice importer —
+ * Accounting checks — ledger math, reports, reversals, period close and bank-only books —
  * against the local file-storage backend in a throwaway directory (never the live Blob store).
  *
  *   npx tsx scripts/test-accounting.mts
@@ -31,7 +31,6 @@ const S = await import("../src/lib/accounting/store");
 const Y = await import("../src/lib/accounting/sync");
 const B = await import("../src/lib/accounting/bank");
 const T = await import("../src/lib/accounting/types");
-const inv = await import("../src/lib/invoice/store");
 
 const accounts = await S.listAccounts();
 const line = (account: string, debit: number, credit: number) => ({ account, debit, credit });
@@ -89,14 +88,6 @@ await check("period close blocks back-dated entries; reversal lands after the lo
   assert.equal(r.date, "2026-12-05");
 });
 
-await check("allocate sums exactly", () => {
-  for (const [t, w] of [[100, [1, 1, 1]], [1, [3, 3]], [10_001, [2000, 99]], [7, [0, 5]], [0, [1, 2]]] as [number, number[]][]) {
-    const out = Y.allocate(t, w);
-    assert.equal(out.reduce((s, v) => s + v, 0), t);
-    assert.ok(out.every((v, i) => Number.isInteger(v) && v >= 0 && (w[i] > 0 || v === 0)));
-  }
-});
-
 await check("rules match by text and direction", () => {
   assert.ok(L.ruleMatches({ contains: "adobe", direction: "out" }, "ADOBE *CREATIVE CLOUD", -5499));
   assert.ok(!L.ruleMatches({ contains: "adobe", direction: "out" }, "ADOBE refund", 5499));
@@ -104,112 +95,37 @@ await check("rules match by text and direction", () => {
   assert.ok(!L.ruleMatches({ contains: "", direction: "any" }, "anything", 1));
 });
 
-await check("A/R aging buckets", () => {
-  const a = L.arAging(
-    [
-      { id: "a", number: "DH-1", client: "A", issueDate: "2026-10-01", dueDate: "2026-10-15", balanceCents: 10_000 },
-      { id: "b", number: "DH-2", client: "B", issueDate: "2026-12-01", dueDate: "", balanceCents: 5_000 },
-      { id: "c", number: "DH-3", client: "C", issueDate: "2026-12-05", dueDate: "2026-12-30", balanceCents: 7_000 },
-      { id: "d", number: "DH-4", client: "D", issueDate: "2026-12-05", dueDate: "2026-12-30", balanceCents: 0 },
-    ],
-    "2026-12-10"
-  );
-  assert.equal(a.totals["31-60"], 10_000 + 0);
-  assert.equal(a.totals["1-30"], 5_000);
-  assert.equal(a.totals.current, 7_000);
-  assert.equal(a.total, 22_000);
-  assert.equal(a.rows.length, 3);
+/* ── the books run on the bank statement ── */
+await check("bank-only: invoice, payment and Stripe entries (and their reversals) don't count; the deposit counts once", async () => {
+  const before = L.profitLoss(L.bankBooks(await S.listEntries()), accounts, "2026-12-01", "2026-12-31", "accrual").totalIncome;
+  await S.addEntry({ date: "2026-12-06", memo: "Invoice DH-1", kind: "invoice", accrualOnly: true, source: { type: "invoice", ref: "i1" }, lines: [line("1200", 107_500, 0), line("4000", 0, 107_500)] });
+  const pay = await S.addEntry({ date: "2026-12-08", memo: "Payment on DH-1", kind: "payment", source: { type: "payment", ref: "p1" }, lines: [line("1100", 107_500, 0), line("1200", 0, 107_500)] });
+  await S.addEntry({ date: "2026-12-08", memo: "Stripe charge", kind: "stripe", source: { type: "stripe", ref: "t1" }, lines: [line("1150", 20_000, 0), line("4100", 0, 20_000)] });
+  await S.reverseEntry(pay.id);
+  await S.addEntry({ date: "2026-12-09", memo: "ATM Deposit", kind: "bank", source: { type: "bank", ref: "b1" }, lines: [line("1000", 107_500, 0), line("4000", 0, 107_500)] });
+  const all = await S.listEntries();
+  const books = L.bankBooks(all);
+  assert.equal(all.length - books.length, 4, "three imports and one reversal left out");
+  assert.equal(L.profitLoss(books, accounts, "2026-12-01", "2026-12-31", "accrual").totalIncome - before, 107_500);
+  const tb = L.trialBalance(books, accounts, "2026-12-31");
+  assert.equal(tb.debit, tb.credit);
+  assert.ok(!tb.rows.some((r) => ["1100", "1150", "1200"].includes(r.code)));
+  assert.ok(L.balanceSheet(books, accounts, "2026-12-31").balanced);
 });
 
-/* ── invoice importer, with cash vs accrual ── */
-const lines = [
-  { id: "l1", name: "Website build", description: "", type: "One-Time", recurring: null, amount: 2000, zeroLabel: "", note: "" },
-  { id: "l2", name: "Hosting", description: "", type: "Monthly", recurring: { interval: "month" as const, amount: 100 }, amount: 100, zeroLabel: "", note: "" },
-];
-const base = {
-  issueDate: "2026-12-06",
-  dueDate: "",
-  client: { name: "Test Co", email: "t@example.com", phone: "", address: "" },
-  project: "",
-  lines,
-  cardFeePercent: 0,
-  notes: "",
-} as unknown as Parameters<typeof inv.createInvoice>[0];
-
-await check("invoice → A/R + income; payment → clears A/R; cash basis moves income to payment date", async () => {
-  const i = await inv.createInvoice(base);
-  const r1 = await Y.syncInvoices();
-  assert.equal(r1.invoicesBooked, 1);
-  const r1b = await Y.syncInvoices();
-  assert.equal(r1b.invoicesBooked + r1b.paymentsBooked + r1b.reversed, 0, "second sync books nothing");
-
-  let entries = await S.listEntries();
-  const accrual = L.profitLoss(entries, accounts, "2026-12-01", "2026-12-31", "accrual");
-  const cash0 = L.profitLoss(entries, accounts, "2026-12-01", "2026-12-31", "cash");
-  assert.equal(accrual.totalIncome, 210_000);
-  assert.equal(cash0.totalIncome, 0, "nothing paid yet");
-  assert.equal(accrual.income.find((r) => r.code === "4000")!.cents, 200_000);
-  assert.equal(accrual.income.find((r) => r.code === "4100")!.cents, 10_000);
-
-  await inv.recordPayment(i.id, { paymentIntentId: "off_test1", method: "check", reference: "1042", recordedAt: "2026-12-08T10:00:00Z", amount: 1_000, fee: 0, paidAt: "2026-12-08T10:00:00Z" });
-  const r2 = await Y.syncInvoices();
-  assert.equal(r2.paymentsBooked, 1);
-  entries = await S.listEntries();
-  const cash = L.profitLoss(entries, accounts, "2026-12-01", "2026-12-31", "cash");
-  assert.equal(cash.totalIncome, 100_000, "$1,000 received");
-  assert.equal(cash.income.find((r) => r.code === "4000")!.cents + cash.income.find((r) => r.code === "4100")!.cents, 100_000);
-  const bs = L.balanceSheet(entries, accounts, "2026-12-31");
-  assert.ok(bs.balanced);
-  assert.equal(bs.assets.find((r) => r.code === "1200")!.cents, 110_000, "A/R = 2,100 − 1,000");
-  assert.equal(bs.assets.find((r) => r.code === "1100")!.cents, 100_000, "undeposited funds");
-
-  // delete the recorded payment → it is reversed, A/R is whole again
-  await inv.deleteRecordedPayment(i.id, "off_test1");
-  const r3 = await Y.syncInvoices();
-  assert.equal(r3.reversed, 1);
-  const bs2 = L.balanceSheet(await S.listEntries(), accounts, "2026-12-31");
-  assert.equal(bs2.assets.find((r) => r.code === "1200")!.cents, 210_000);
-  assert.ok(!bs2.assets.find((r) => r.code === "1100"));
+await check("bank-only: payroll, manual entries and their reversals stay on the books", async () => {
+  const wage = await S.addEntry({ date: "2026-12-10", memo: "Paycheck", kind: "payroll", source: { type: "payroll", ref: "w1" }, lines: [line("5110", 100, 0), line("2250", 0, 100)] });
+  const rev = await S.reverseEntry(wage.id);
+  const ids = new Set(L.bankBooks(await S.listEntries()).map((e) => e.id));
+  assert.ok(ids.has(wage.id) && ids.has(rev.id));
 });
 
-await check("editing an invoice re-books it; voiding reverses it", async () => {
-  const [cur] = (await inv.listInvoices()).filter((x) => x.client.name === "Test Co");
-  const edited = await inv.saveVersion(cur, { lines: [{ ...lines[0], amount: 2500 }, lines[1]] }, cur.version);
-  const r = await Y.syncInvoices();
-  assert.equal(r.invoicesRebooked, 1);
-  assert.equal(r.reversed, 1);
-  let pl = L.profitLoss(await S.listEntries(), accounts, "2026-12-01", "2026-12-31", "accrual");
-  assert.equal(pl.totalIncome, 260_000);
-  await inv.saveVersion(edited, { voided: true }, edited.version);
-  await Y.syncInvoices();
-  pl = L.profitLoss(await S.listEntries(), accounts, "2026-12-01", "2026-12-31", "accrual");
-  assert.equal(pl.totalIncome, 0);
-});
-
-process.env.STRIPE_SECRET_KEY = "sk_live_fake_for_test"; // live board: test-mode payments are ignored
-await check("invoice with a card fee: surcharge is its own income, A/R clears at the invoice amount", async () => {
-  const i = await inv.createInvoice({ ...base, issueDate: "2026-12-09", client: { ...base.client, name: "Card Co" } });
-  await inv.recordPayment(i.id, { paymentIntentId: "pi_cardtest", method: "card", amount: 2163.9, fee: 63.9, paidAt: "2026-12-09T20:00:00Z", livemode: true, chargeId: "ch_x" });
-  const i2 = await inv.createInvoice({ ...base, issueDate: "2026-12-09", client: { ...base.client, name: "Test-mode Co" } });
-  await inv.recordPayment(i2.id, { paymentIntentId: "pi_testmode", method: "card", amount: 5, fee: 0, paidAt: "2026-12-09T20:00:00Z", livemode: false });
-  const r = await Y.syncInvoices();
-  assert.equal(r.paymentsBooked, 1, "test-mode payment is not booked");
-  const entries = await S.listEntries();
-  const pay = entries.find((e) => e.id === "pay_pi_cardtest")!;
-  assert.equal(L.entryTotals(pay.lines).debit, 216_390);
-  assert.equal(pay.lines.find((l) => l.account === "4900")!.credit, 6_390);
-  assert.equal(pay.lines.find((l) => l.account === "1200")!.credit, 210_000);
-  assert.equal(pay.lines.find((l) => l.account === "1150")!.debit, 216_390);
-});
-
-await check("on a test-key board, test-mode payments are booked so the books match the invoices", async () => {
-  process.env.STRIPE_SECRET_KEY = "sk_test_fake_for_test";
-  const r = await Y.syncInvoices();
-  assert.equal(r.paymentsBooked, 1);
-  const ar = L.arAging((await inv.listInvoices()).filter((i) => i.status === "open").map((i) => ({ id: i.id, number: i.number, client: i.client.name, issueDate: i.issueDate, dueDate: i.dueDate, balanceCents: Math.round(i.balance * 100) })), "2026-12-31").total;
-  const bs = L.balanceSheet(await S.listEntries(), accounts, "2026-12-31");
-  assert.equal(bs.assets.find((x) => x.code === "1200")!.cents, ar, "A/R in the books equals open invoice balances");
-  delete process.env.STRIPE_SECRET_KEY;
+await check("bank-only: import-only accounts are hidden until something on the books uses one", () => {
+  const codes = (e: Parameters<typeof L.bankAccounts>[1]) => L.bankAccounts(accounts, e).map((a) => a.code);
+  assert.ok(!["1100", "1150", "1200", "4900"].some((c) => codes([]).includes(c)));
+  assert.equal(codes([]).length, accounts.length - 4);
+  const e = { id: "x", date: "2026-12-10", memo: "x", kind: "manual" as const, createdAt: "", lines: [line("1100", 5, 0), line("4000", 0, 5)] };
+  assert.ok(codes([e]).includes("1100"));
 });
 
 await check("localDate converts to Pacific time", () => {

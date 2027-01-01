@@ -91,9 +91,6 @@
 .ac-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .ac-controls .input { width: auto; min-width: 140px; }
 .ac-inline { display: inline-flex; align-items: center; gap: 8px; }
-.ac-seg { display: inline-flex; border: 1px solid var(--color-border-strong); border-radius: var(--radius-btn); overflow: hidden; }
-.ac-seg button { min-height: 40px; padding: 0 14px; border: 0; background: var(--color-surface); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; color: var(--color-text); }
-.ac-seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--ac-hue) 16%, white); }
 .ac-report-head { margin-bottom: 12px; }
 .ac-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .ac-table th { text-align: left; font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-muted); padding: 6px 8px; border-bottom: 1px solid var(--color-border-strong); }

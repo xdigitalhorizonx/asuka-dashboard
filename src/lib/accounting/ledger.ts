@@ -1,4 +1,4 @@
-import { DATE_RE, type Account, type AccountType, type JournalEntry, type JournalLine } from "./types";
+import { ACCT, DATE_RE, type Account, type AccountType, type JournalEntry, type JournalLine } from "./types";
 
 /** Pure ledger math — no storage, no network. Everything in integer cents. */
 
@@ -62,6 +62,26 @@ export function linesFor(e: JournalEntry, basis: Basis): JournalLine[] | null {
     for (const c of l.cash) out.push({ account: c.account, debit: l.debit ? c.cents : 0, credit: l.credit ? c.cents : 0 });
   }
   return out;
+}
+
+/**
+ * The books run on the bank statement: bank lines, paychecks and entries typed in by hand.
+ * Older entries copied in from the Invoices tab and from Stripe stay in storage but never
+ * count, because the same money is booked when its deposit reaches the bank. A reversal
+ * carries its original's source, so a pair is left out together.
+ */
+const NOT_BOOKS = new Set(["invoice", "payment", "stripe"]);
+
+export function bankBooks(entries: JournalEntry[]): JournalEntry[] {
+  return entries.filter((e) => !NOT_BOOKS.has(e.source?.type ?? ""));
+}
+
+/** Accounts only those imports used. Hidden unless something on the books still sits in one. */
+const IMPORT_ACCOUNTS = new Set<string>([ACCT.undeposited, ACCT.stripeClearing, ACCT.receivable, ACCT.surcharge]);
+
+export function bankAccounts(accounts: Account[], books: JournalEntry[]): Account[] {
+  const used = new Set(books.flatMap((e) => e.lines.map((l) => l.account)));
+  return accounts.filter((a) => !IMPORT_ACCOUNTS.has(a.code) || used.has(a.code));
 }
 
 /** Entries that have been cancelled by a reversal (the original ids). */
@@ -234,36 +254,6 @@ export function generalLedger(entries: JournalEntry[], account: Account, from: s
     }
   }
   return { opening, rows, closing: running };
-}
-
-export interface AgingInput {
-  id: string;
-  number: string;
-  client: string;
-  issueDate: string;
-  dueDate: string;
-  balanceCents: number;
-}
-
-export interface AgingRow extends AgingInput {
-  daysPast: number;
-  bucket: "current" | "1-30" | "31-60" | "61-90" | "90+";
-}
-
-export function arAging(invoices: AgingInput[], asOf: string): { rows: AgingRow[]; totals: Record<AgingRow["bucket"], number>; total: number } {
-  const day = (d: string) => Math.floor(new Date(`${d}T00:00:00Z`).getTime() / 86_400_000);
-  const totals: Record<AgingRow["bucket"], number> = { current: 0, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 };
-  const rows: AgingRow[] = [];
-  for (const i of invoices) {
-    if (i.balanceCents <= 0) continue;
-    const due = i.dueDate || i.issueDate;
-    const daysPast = day(asOf) - day(due);
-    const bucket = daysPast <= 0 ? "current" : daysPast <= 30 ? "1-30" : daysPast <= 60 ? "31-60" : daysPast <= 90 ? "61-90" : "90+";
-    totals[bucket] += i.balanceCents;
-    rows.push({ ...i, daysPast, bucket });
-  }
-  rows.sort((a, b) => b.daysPast - a.daysPast);
-  return { rows, totals, total: rows.reduce((s, r) => s + r.balanceCents, 0) };
 }
 
 /** Does this bank description match a rule? */

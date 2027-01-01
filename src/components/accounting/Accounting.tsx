@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { localToday } from "@/lib/crm";
 import { haptic } from "@/lib/haptics";
-import { arAging, natural, profitLoss, sumByAccount, trialBalance } from "@/lib/accounting/ledger";
+import { natural, profitLoss, sumByAccount, trialBalance } from "@/lib/accounting/ledger";
 import { txnStates } from "@/lib/accounting/txn-state";
 import { post, load, usd, type Snapshot, ApiError } from "./shared";
 import { Tooltips } from "./Tooltips";
@@ -72,20 +72,16 @@ export function Accounting() {
   );
 
   const sync = useCallback(
-    async (full = false) => {
+    async () => {
       setSyncing(true);
       try {
-        const r = await post<{ invoicesBooked: number; invoicesRebooked: number; paymentsBooked: number; stripeBooked: number; reversed: number; bankImported: number; bankBooked: number; notes: string[] }>(
-          `/api/accounting/sync${full ? "?full=1" : ""}`,
+        const r = await post<{ bankImported: number; bankBooked: number; notes: string[] }>(
+          "/api/accounting/sync",
           {}
         );
         const parts = [
-          r.invoicesBooked + r.invoicesRebooked && `${r.invoicesBooked + r.invoicesRebooked} invoice${r.invoicesBooked + r.invoicesRebooked === 1 ? "" : "s"}`,
-          r.paymentsBooked && `${r.paymentsBooked} payment${r.paymentsBooked === 1 ? "" : "s"}`,
-          r.stripeBooked && `${r.stripeBooked} Stripe item${r.stripeBooked === 1 ? "" : "s"}`,
           r.bankImported && `${r.bankImported} bank line${r.bankImported === 1 ? "" : "s"} imported`,
           r.bankBooked && `${r.bankBooked} booked by rules`,
-          r.reversed && `${r.reversed} corrected`,
         ].filter(Boolean);
         say([parts.length ? `Synced: ${parts.join(", ")}.` : "Books are up to date.", ...r.notes].join(" "), false);
         await reload();
@@ -108,7 +104,7 @@ export function Accounting() {
     };
   }, []);
 
-  // Bring invoices and card activity into the books once per visit (it is idempotent).
+  // Bring new bank lines into the books once per visit (it is idempotent).
   useEffect(() => {
     if (snap && !synced.current) {
       synced.current = true;
@@ -134,8 +130,8 @@ export function Accounting() {
       <div className="ac-head">
         <h1 className="page-title">Accounting</h1>
         <div className="ac-head-r">
-          <span className="ac-pill" data-tip={snap.stripe.mode === "live" ? "Connected to your live Stripe account: real money." : snap.stripe.mode === "test" ? "Connected to Stripe's test mode: practice data, not real money." : "Which Stripe account the card data comes from."}>
-            Stripe: {snap.stripe.configured ? snap.stripe.mode : "not connected"}
+          <span className="ac-pill" data-tip={snap.stripe.mode === "live" ? "Your bank feed comes through your live Stripe account: real transactions." : snap.stripe.mode === "test" ? "Connected to Stripe's test mode: practice data, not real money." : "Which Stripe account the bank feed comes through."}>
+            Bank feed: {snap.stripe.configured ? snap.stripe.mode : "not connected"}
           </span>
           <button className="btn" disabled={syncing} onClick={() => { haptic("tap"); void sync(); }}>
             {syncing ? "Syncing…" : "Sync now"}
@@ -159,7 +155,7 @@ export function Accounting() {
         </div>
       )}
 
-      {sub === "overview" ? <Overview ctx={ctx} go={setSub} sync={() => sync(true)} syncing={syncing} /> : sub === "bank" ? <Bank ctx={ctx} /> : sub === "payroll" ? <Payroll ctx={ctx} /> : sub === "journal" ? <Journal ctx={ctx} /> : sub === "reports" ? <Reports ctx={ctx} /> : <Chart ctx={ctx} />}
+      {sub === "overview" ? <Overview ctx={ctx} go={setSub} /> : sub === "bank" ? <Bank ctx={ctx} /> : sub === "payroll" ? <Payroll ctx={ctx} /> : sub === "journal" ? <Journal ctx={ctx} /> : sub === "reports" ? <Reports ctx={ctx} /> : <Chart ctx={ctx} />}
     </div>
   );
 }
@@ -180,14 +176,11 @@ function monthStart(today: string, back: number): [string, string] {
   return [`${d.getFullYear()}-${p(d.getMonth() + 1)}-01`, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(last)}`];
 }
 
-function Overview({ ctx, go, sync, syncing }: { ctx: Ctx; go: (s: Sub) => void; sync: () => void; syncing: boolean }) {
+function Overview({ ctx, go }: { ctx: Ctx; go: (s: Sub) => void }) {
   const { snap, today } = ctx;
   const acct = (code: string) => snap.accounts.find((a) => a.code === code)!;
   const sums = useMemo(() => sumByAccount(snap.entries, "accrual", null, today), [snap.entries, today]);
   const cash = natural(acct("1000"), sums.get("1000"));
-  const clearing = natural(acct("1150"), sums.get("1150"));
-  const ar = arAging(snap.invoices, today).total;
-  const arBooks = natural(acct("1200"), sums.get("1200"));
   const mtd = useMemo(() => profitLoss(snap.entries, snap.accounts, monthStart(today, 0)[0], today, "accrual"), [snap, today]);
   const ytd = useMemo(() => profitLoss(snap.entries, snap.accounts, `${today.slice(0, 4)}-01-01`, today, "accrual"), [snap, today]);
   const tb = useMemo(() => trialBalance(snap.entries, snap.accounts, "9999-12-31"), [snap]);
@@ -212,7 +205,6 @@ function Overview({ ctx, go, sync, syncing }: { ctx: Ctx; go: (s: Sub) => void; 
         <div className="card ac-pad ac-wide">
           <h2 className="card-title">Start your books</h2>
           <ol className="ac-steps">
-            <li>Press <b>Sync now</b>: every invoice and payment on the board is booked automatically.</li>
             <li>Open <b>Bank</b> and connect United Federal Credit Union; its transactions flow in daily.</li>
             <li>In <b>Journal</b>, add an <i>opening balance</i> entry so cash matches your bank on the day you start.</li>
           </ol>
@@ -221,8 +213,8 @@ function Overview({ ctx, go, sync, syncing }: { ctx: Ctx; go: (s: Sub) => void; 
 
       <div className="tiles ac-wide">
         <Tile tip="What the books say is in your bank account. The note underneath compares it with the bank's own balance when you've checked it." label="Cash in books" value={usd(cash)} note={linked.length ? `Bank says ${usd(bankBal)}${bankBal === cash ? " — matches" : ` (${usd(bankBal - cash)} off)`}` : "No bank linked yet"} warn={linked.length > 0 && bankBal !== cash} />
-        <Tile label="Owed to you (A/R)" value={usd(ar)} note={`${snap.invoices.filter((i) => i.balanceCents > 0).length} open invoice${snap.invoices.filter((i) => i.balanceCents > 0).length === 1 ? "" : "s"}`} />
-        <Tile label="Income this month" value={usd(mtd.totalIncome)} note={`Expenses ${usd(mtd.totalExpenses)}`} />
+        <Tile label="Income this month" value={usd(mtd.totalIncome)} note={`Year to date ${usd(ytd.totalIncome)}`} />
+        <Tile label="Expenses this month" value={usd(mtd.totalExpenses)} note={`Year to date ${usd(ytd.totalExpenses)}`} />
         <Tile label="Net this month" value={usd(mtd.netIncome)} note={`Year to date ${usd(ytd.netIncome)}`} bad={mtd.netIncome < 0} />
       </div>
 
@@ -238,21 +230,8 @@ function Overview({ ctx, go, sync, syncing }: { ctx: Ctx; go: (s: Sub) => void; 
             <span className={`ac-dot ${tb.debit === tb.credit ? "ok" : "bad"}`} aria-hidden />
           </li>
           <li>
-            <span data-tip="Compares what the books say customers owe with the open invoices on your Invoices tab. They should agree.">{arBooks === ar ? `Receivables match your open invoices (${usd(ar)})` : `Receivables in the books (${usd(arBooks)}) differ from open invoices (${usd(ar)}) by ${usd(arBooks - ar)} — press Sync now, or check for an unbooked payment`}</span>
-            <span className={`ac-dot ${arBooks === ar ? "ok" : "bad"}`} aria-hidden />
-          </li>
-          {Math.abs(clearing) > 0 && (
-            <li>
-              <span data-tip="Card payments Stripe has collected but not yet paid out. Booking the bank's Stripe deposit moves it to checking.">Stripe clearing holds {usd(clearing)} (card money not yet paid out to the bank)</span>
-            </li>
-          )}
-          <li>
             <span data-tip="A closed period is locked so earlier months can't change by accident.">{snap.lockedThrough ? `Books closed through ${snap.lockedThrough}` : "No period closed yet"}</span>
             <button className="btn" onClick={() => go("chart")}>Close period</button>
-          </li>
-          <li>
-            <span data-tip="Normal syncs only look at the last 60 days of Stripe. This re-reads everything.">Re-check all Stripe history (slow; usually not needed)</span>
-            <button className="btn" disabled={syncing} onClick={sync}>Full re-sync</button>
           </li>
         </ul>
       </div>

@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { listInvoices } from "@/lib/invoice/store";
-import { toCents } from "@/lib/invoice/types";
 import { applyRules, categorizeSameName, categorizeTxn, checkBankBalance, importCsv, importTransactions, ruleFromTxn, uncategorizeTxn } from "@/lib/accounting/bank";
-import { EntryError } from "@/lib/accounting/ledger";
+import { bankAccounts, bankBooks, EntryError } from "@/lib/accounting/ledger";
 import { PayrollError } from "@/lib/accounting/payroll";
 import { addPaycheck, paycheckStates, setNvUiRate, voidPaycheck } from "@/lib/accounting/payroll-server";
 import {
@@ -44,17 +42,18 @@ function fail(e: unknown, status = 400) {
 export async function GET() {
   try {
     if (storeMode() === "none") return NextResponse.json({ error: "Storage isn't configured (BLOB_READ_WRITE_TOKEN)." }, { status: 503, headers: NO_STORE });
-    const [accounts, entries, links, txns, rules, locked, invoices, paychecks, payroll] = await Promise.all([
+    const [allAccounts, allEntries, links, txns, rules, locked, paychecks, payroll] = await Promise.all([
       listAccounts(),
       listEntries(),
       listBankLinks(),
       listBankTxns(),
       listRules(),
       lockedThrough(),
-      listInvoices(),
       listPaychecks(),
       payrollSettings(),
     ]);
+    const entries = bankBooks(allEntries);
+    const accounts = bankAccounts(allAccounts, entries);
     const stored = await latestBankBalances(); // last balance someone checked; never calls Stripe
     const key = stripeKey();
     return NextResponse.json(
@@ -67,10 +66,6 @@ export async function GET() {
         lockedThrough: locked,
         paychecks: paycheckStates(paychecks, entries),
         payroll,
-        // Only what A/R aging needs from an invoice.
-        invoices: invoices
-          .filter((i) => i.status === "open")
-          .map((i) => ({ id: i.id, number: i.number, client: i.client.name, issueDate: i.issueDate, dueDate: i.dueDate, balanceCents: toCents(i.balance) })),
         stripe: { configured: !!key, mode: /_live_/.test(key) ? "live" : /_test_/.test(key) ? "test" : "unknown", publishable: !!(process.env.STRIPE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY) },
       },
       { headers: NO_STORE }

@@ -1,17 +1,16 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { arAging, balanceSheet, generalLedger, profitLoss, trialBalance, type Basis, type ReportRow } from "@/lib/accounting/ledger";
+import { balanceSheet, generalLedger, profitLoss, trialBalance, type ReportRow } from "@/lib/accounting/ledger";
 import type { Ctx } from "./Accounting";
 import { csv, download, fmtDate, PRESETS, presetRange, usd, type Preset } from "./shared";
 
-type Kind = "pl" | "bs" | "tb" | "gl" | "ar";
+type Kind = "pl" | "bs" | "tb" | "gl";
 const KINDS: { id: Kind; label: string }[] = [
   { id: "pl", label: "Profit & loss" },
   { id: "bs", label: "Balance sheet" },
   { id: "tb", label: "Trial balance" },
   { id: "gl", label: "General ledger" },
-  { id: "ar", label: "A/R aging" },
 ];
 
 export function Reports({ ctx }: { ctx: Ctx }) {
@@ -19,7 +18,6 @@ export function Reports({ ctx }: { ctx: Ctx }) {
   const [kind, setKind] = useState<Kind>("pl");
   const [preset, setPreset] = useState<Preset | "Custom">("This month");
   const [range, setRange] = useState<[string, string]>(() => presetRange("This month", today));
-  const [basis, setBasis] = useState<Basis>("accrual");
   const [glCode, setGlCode] = useState("1000");
   const [from, to] = range;
   const periodic = kind === "pl" || kind === "gl";
@@ -33,22 +31,20 @@ export function Reports({ ctx }: { ctx: Ctx }) {
   const sub = periodic ? `${fmtDate(from)} – ${fmtDate(to)}` : `As of ${fmtDate(to)}`;
   const file = `${kind}-${periodic ? `${from}_${to}` : to}.csv`;
 
-  const pl = useMemo(() => profitLoss(snap.entries, snap.accounts, from, to, basis), [snap, from, to, basis]);
+  const pl = useMemo(() => profitLoss(snap.entries, snap.accounts, from, to, "accrual"), [snap, from, to]);
   const bs = useMemo(() => balanceSheet(snap.entries, snap.accounts, to), [snap, to]);
   const tb = useMemo(() => trialBalance(snap.entries, snap.accounts, to), [snap, to]);
   const glAcct = snap.accounts.find((a) => a.code === glCode) ?? snap.accounts[0];
   const gl = useMemo(() => generalLedger(snap.entries, glAcct, from, to), [snap, glAcct, from, to]);
-  const ar = useMemo(() => arAging(snap.invoices, to), [snap, to]);
 
   function exportCsv() {
-    const head = [[`Digital Horizon — ${title}`], [sub + (kind === "pl" ? ` · ${basis} basis` : "")], []];
+    const head = [[`Digital Horizon — ${title}`], [sub + (kind === "pl" ? " · from the bank statement" : "")], []];
     const sec = (name: string, rows: ReportRow[], total: number) => [[name], ...rows.map((r) => [`${r.code} ${r.name}`, (r.cents / 100).toFixed(2)]), [`Total ${name}`, (total / 100).toFixed(2)], []];
     let body: (string | number)[][] = [];
     if (kind === "pl") body = [...sec("Income", pl.income, pl.totalIncome), ...sec("Expenses", pl.expenses, pl.totalExpenses), ["Net income", (pl.netIncome / 100).toFixed(2)]];
     if (kind === "bs") body = [...sec("Assets", bs.assets, bs.totalAssets), ...sec("Liabilities", bs.liabilities, bs.totalLiabilities), ...sec("Equity", [...bs.equity, { code: "", name: "Earnings to date", cents: bs.earnings }], bs.totalEquity)];
     if (kind === "tb") body = [["Account", "Debit", "Credit"], ...tb.rows.map((r) => [`${r.code} ${r.name}`, r.debit ? (r.debit / 100).toFixed(2) : "", r.credit ? (r.credit / 100).toFixed(2) : ""]), ["Total", (tb.debit / 100).toFixed(2), (tb.credit / 100).toFixed(2)]];
     if (kind === "gl") body = [["Date", "Description", "Debit", "Credit", "Balance"], ["", "Opening balance", "", "", (gl.opening / 100).toFixed(2)], ...gl.rows.map((r) => [r.date, r.memo, r.debit ? (r.debit / 100).toFixed(2) : "", r.credit ? (r.credit / 100).toFixed(2) : "", (r.balance / 100).toFixed(2)])];
-    if (kind === "ar") body = [["Invoice", "Client", "Issued", "Due", "Days past due", "Balance"], ...ar.rows.map((r) => [r.number, r.client, r.issueDate, r.dueDate, Math.max(0, r.daysPast), (r.balanceCents / 100).toFixed(2)]), ["Total", "", "", "", "", (ar.total / 100).toFixed(2)]];
     download(file, csv([...head, ...(kind === "gl" ? [[`Account: ${glAcct.code} ${glAcct.name}`], []] : []), ...body]));
   }
 
@@ -73,13 +69,6 @@ export function Reports({ ctx }: { ctx: Ctx }) {
           ) : (
             <label className="ac-inline"><span className="label">As of</span><input className="input" type="date" value={to} onChange={(e) => setRange([from, e.target.value])} /></label>
           )}
-          {kind === "pl" && (
-            <div className="ac-seg" role="group" aria-label="Basis">
-              {(["accrual", "cash"] as Basis[]).map((b) => (
-                <button key={b} aria-pressed={basis === b} onClick={() => setBasis(b)}>{b === "accrual" ? "Accrual" : "Cash"}</button>
-              ))}
-            </div>
-          )}
           {kind === "gl" && (
             <select className="input" aria-label="Account" value={glCode} onChange={(e) => setGlCode(e.target.value)}>
               {snap.accounts.map((a) => <option key={a.code} value={a.code}>{a.code} · {a.name}</option>)}
@@ -88,14 +77,14 @@ export function Reports({ ctx }: { ctx: Ctx }) {
           <button className="btn" onClick={exportCsv}>Export CSV</button>
           <button className="btn" onClick={() => window.print()}>Print</button>
         </div>
-        {kind === "pl" && <p className="ac-note">{basis === "accrual" ? "Accrual: income counts when you invoice it." : "Cash: income counts when the payment is received (invoice payments only; Stripe and bank-booked income already count when received)."}</p>}
+        {kind === "pl" && <p className="ac-note">Built from your bank statement: income counts when it reaches the bank, and costs count when they leave it. Paychecks and entries you type in count on the date you give them. Invoices are not included.</p>}
       </div>
 
       <div className="card ac-pad ac-report">
         <header className="ac-report-head">
           <div className="label">Digital Horizon</div>
           <h2 className="card-title" style={{ margin: 0 }}>{title}</h2>
-          <div className="ac-note">{sub}{kind === "pl" ? ` · ${basis === "accrual" ? "Accrual" : "Cash"} basis` : ""}{kind === "gl" ? ` · ${glAcct.code} ${glAcct.name}` : ""}</div>
+          <div className="ac-note">{sub}{kind === "pl" ? " · From the bank statement" : ""}{kind === "gl" ? ` · ${glAcct.code} ${glAcct.name}` : ""}</div>
         </header>
 
         {kind === "pl" && (
@@ -138,23 +127,6 @@ export function Reports({ ctx }: { ctx: Ctx }) {
               <tr className="grand"><td /><td>Closing balance</td><td /><td /><td className="num">{usd(gl.closing)}</td></tr>
             </tbody>
           </table>
-        )}
-        {kind === "ar" && (
-          <>
-            <div className="tiles" style={{ marginBottom: 12 }}>
-              {(["current", "1-30", "31-60", "61-90", "90+"] as const).map((b) => (
-                <div key={b} className="ac-mini"><div className="label">{b === "current" ? "Not yet due" : `${b} days`}</div><div className="ac-strong">{usd(ar.totals[b])}</div></div>
-              ))}
-            </div>
-            <table className="ac-table">
-              <thead><tr><th>Invoice</th><th>Client</th><th>Due</th><th className="num">Days past due</th><th className="num">Balance</th></tr></thead>
-              <tbody>
-                {ar.rows.map((r) => <tr key={r.id}><td>{r.number}</td><td>{r.client}</td><td>{r.dueDate ? fmtDate(r.dueDate) : "On receipt"}</td><td className="num">{r.daysPast > 0 ? r.daysPast : "—"}</td><td className="num">{usd(r.balanceCents)}</td></tr>)}
-                {ar.rows.length === 0 && <tr><td colSpan={5} className="ac-empty">Nothing owed. 🎉</td></tr>}
-                <tr className="grand"><td colSpan={4}>Total owed</td><td className="num">{usd(ar.total)}</td></tr>
-              </tbody>
-            </table>
-          </>
         )}
       </div>
     </div>

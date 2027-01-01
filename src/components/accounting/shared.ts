@@ -1,6 +1,5 @@
 import { at } from "@/lib/mount";
 import type { Account, BankLink, BankTxn, JournalEntry, Rule } from "@/lib/accounting/types";
-import type { AgingInput } from "@/lib/accounting/ledger";
 import type { Paycheck, PayrollSettings } from "@/lib/accounting/payroll";
 
 export interface Snapshot {
@@ -13,7 +12,6 @@ export interface Snapshot {
   /** Every recorded paycheck, oldest first; `voided` ones no longer count. */
   paychecks: (Paycheck & { voided: boolean })[];
   payroll: PayrollSettings;
-  invoices: AgingInput[];
   stripe: { configured: boolean; mode: "live" | "test" | "unknown"; publishable: boolean };
 }
 
