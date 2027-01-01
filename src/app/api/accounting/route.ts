@@ -152,7 +152,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true }, { headers: NO_STORE });
       case "add_paycheck":
         return NextResponse.json(
-          await addPaycheck({ employee: String(b.employee ?? ""), payDate: String(b.payDate ?? ""), grossCents: Number(b.grossCents), fedWithholdCents: Number(b.fedWithholdCents) || 0 }),
+          await addPaycheck({ employee: String(b.employee ?? ""), payDate: String(b.payDate ?? ""), grossCents: Number(b.grossCents), fedWithholdCents: Number(b.fedWithholdCents) || 0, officer: b.officer === true }),
           { headers: NO_STORE }
         );
       case "void_paycheck":

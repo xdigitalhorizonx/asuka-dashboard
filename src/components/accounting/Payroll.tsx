@@ -14,6 +14,7 @@ import {
   pct,
   priorFor,
   RATES,
+  wasOfficer,
   type PayCalc,
 } from "@/lib/accounting/payroll";
 import { ACCT } from "@/lib/accounting/types";
@@ -35,6 +36,8 @@ export function Payroll({ ctx }: { ctx: Ctx }) {
   const [payDate, setPayDate] = useState(today);
   const [gross, setGross] = useState("");
   const [fed, setFed] = useState("");
+  // null = nobody has touched the box, so it follows this person's last paycheck.
+  const [officerPick, setOfficerPick] = useState<boolean | null>(null);
   const [rate, setRate] = useState(() => (snap.payroll.nvUiRate / 1000).toString());
   const [year, setYear] = useState(today.slice(0, 4));
 
@@ -46,6 +49,7 @@ export function Payroll({ ctx }: { ctx: Ctx }) {
     return { ...o, cents: a ? natural(a, sums.get(o.code)) : 0 };
   });
 
+  const officer = officerPick ?? wasOfficer(live, employee);
   const grossCents = parseCents(gross);
   const fedCents = fed.trim() === "" ? 0 : parseCents(fed);
   // The same math the server runs, so what you see is what gets booked.
@@ -100,13 +104,17 @@ export function Payroll({ ctx }: { ctx: Ctx }) {
         <div className="fields">
           <label>
             <span className="label">Employee</span>
-            <input className="input" list="ac-employees" value={employee} onChange={(e) => setEmployee(e.target.value)} placeholder="Full name" />
+            <input className="input" list="ac-employees" value={employee} onChange={(e) => { setEmployee(e.target.value); setOfficerPick(null); }} placeholder="Full name" />
             <datalist id="ac-employees">{names.map((n) => <option key={n} value={n} />)}</datalist>
           </label>
           <label><span className="label">Pay date</span><input className="input" type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>
           <label><span className="label" data-tip="Wages before anything is taken out.">Gross wages</span><input className="input" inputMode="decimal" value={gross} onChange={(e) => setGross(e.target.value)} placeholder="0.00" /></label>
           <label><span className="label" data-tip="From the worker's W-4 and the IRS withholding tables (Publication 15-T). This one isn't calculated for you.">Federal income tax withheld</span><input className="input" inputMode="decimal" value={fed} onChange={(e) => setFed(e.target.value)} placeholder="0.00" /></label>
         </div>
+        <label className="ac-check" style={{ marginTop: 12, width: "fit-content" }} data-tip="Books the gross wages to 5110 Officer wages instead of 5100, because the S corp return reports officer pay on its own line. The taxes are the same.">
+          <input type="checkbox" checked={officer} onChange={(e) => setOfficerPick(e.target.checked)} />
+          <span>Owner / officer of the company</span>
+        </label>
 
         {preview.why && <p className="ac-note" role="alert" style={{ color: "var(--color-danger)" }}>{preview.why}</p>}
         {!calc && !preview.why && <p className="ac-note">Enter a name and the gross wages to see the taxes.</p>}
@@ -156,9 +164,10 @@ export function Payroll({ ctx }: { ctx: Ctx }) {
           disabled={busy || !calc}
           onClick={() =>
             void run(async () => {
-              await act("add_paycheck", { employee, payDate, grossCents, fedWithholdCents: fedCents });
+              await act("add_paycheck", { employee, payDate, grossCents, fedWithholdCents: fedCents, officer });
               setGross("");
               setFed("");
+              setOfficerPick(null);
               setYear(payDate.slice(0, 4));
               say(`Paycheck recorded for ${employee.trim()}.`);
             })
@@ -187,7 +196,7 @@ export function Payroll({ ctx }: { ctx: Ctx }) {
               {shown.map((p) => (
                 <tr key={p.id} style={p.voided ? { opacity: 0.45, textDecoration: "line-through" } : undefined}>
                   <td>{fmtDate(p.payDate)}</td>
-                  <td>{p.employee}{p.voided && <span className="ac-kind"> voided</span>}</td>
+                  <td>{p.employee}{p.officer && <span className="ac-kind"> officer</span>}{p.voided && <span className="ac-kind"> voided</span>}</td>
                   <td className="num">{usd(p.grossCents)}</td>
                   <td className="num">{usd(p.grossCents - p.calc.net)}</td>
                   <td className="num">{usd(p.calc.net)}</td>

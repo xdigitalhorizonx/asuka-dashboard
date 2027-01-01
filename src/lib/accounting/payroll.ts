@@ -93,6 +93,8 @@ export interface Paycheck {
   payDate: string;
   grossCents: number;
   fedWithholdCents: number;
+  /** An owner/officer: the gross is booked to Officer wages. The taxes are the same as anyone's. */
+  officer?: boolean;
   calc: PayCalc;
   /** Rates in force when it was recorded. */
   settings: PayrollSettings;
@@ -194,12 +196,19 @@ export function laterPaycheck(live: Paycheck[], employee: string, payDate: strin
   return live.find((p) => employeeKey(p.employee) === key && p.payDate.slice(0, 4) === year && p.payDate > payDate);
 }
 
+/** Whether this person's most recent paycheck was an officer's (the starting point for their next one). */
+export function wasOfficer(live: Paycheck[], employee: string): boolean {
+  const key = employeeKey(employee);
+  const mine = live.filter((p) => employeeKey(p.employee) === key).sort((a, b) => (a.payDate + a.createdAt < b.payDate + b.createdAt ? -1 : 1));
+  return mine[mine.length - 1]?.officer === true;
+}
+
 /** The balanced journal lines for one paycheck. */
-export function paycheckLines(gross: number, c: PayCalc): JournalLine[] {
+export function paycheckLines(gross: number, c: PayCalc, officer = false): JournalLine[] {
   const dr = (account: string, cents: number, memo: string): JournalLine[] => (cents > 0 ? [{ account, debit: cents, credit: 0, memo }] : []);
   const cr = (account: string, cents: number, memo: string): JournalLine[] => (cents > 0 ? [{ account, debit: 0, credit: cents, memo }] : []);
   return [
-    ...dr(ACCT.wages, gross, "Gross wages"),
+    ...(officer ? dr(ACCT.officerWages, gross, "Gross officer wages") : dr(ACCT.wages, gross, "Gross wages")),
     ...dr(ACCT.payrollTax, c.employerTax, "Employer payroll taxes"),
     ...cr(ACCT.payrollFederal, c.owed.federal, "Withheld income tax + Social Security + Medicare (both halves)"),
     ...cr(ACCT.payrollFuta, c.owed.futa, "Federal unemployment (FUTA)"),

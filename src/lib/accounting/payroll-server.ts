@@ -42,7 +42,7 @@ export function paycheckStates(checks: Paycheck[], entries: JournalEntry[]): Pay
 
 const live = (checks: Paycheck[], entries: JournalEntry[]) => paycheckStates(checks, entries).filter((p) => !p.voided);
 
-export async function addPaycheck(input: { employee: string; payDate: string; grossCents: number; fedWithholdCents: number }): Promise<{ paycheck: Paycheck; entry: JournalEntry }> {
+export async function addPaycheck(input: { employee: string; payDate: string; grossCents: number; fedWithholdCents: number; officer: boolean }): Promise<{ paycheck: Paycheck; entry: JournalEntry }> {
   const employee = input.employee.trim().replace(/\s+/g, " ").slice(0, 80);
   if (!employee) throw new PayrollError("Who was paid?");
   const [checks, entries, settings] = await Promise.all([listPaychecks(), listEntries(), payrollSettings()]);
@@ -60,6 +60,7 @@ export async function addPaycheck(input: { employee: string; payDate: string; gr
     payDate: input.payDate,
     grossCents: input.grossCents,
     fedWithholdCents: input.fedWithholdCents,
+    officer: input.officer,
     calc,
     settings,
     createdAt: nowIso(),
@@ -71,7 +72,7 @@ export async function addPaycheck(input: { employee: string; payDate: string; gr
       date: paycheck.payDate,
       memo: `Paycheck: ${paycheck.employee}`,
       kind: "payroll",
-      lines: paycheckLines(paycheck.grossCents, calc),
+      lines: paycheckLines(paycheck.grossCents, calc, input.officer),
       source: { type: "payroll", ref: paycheck.id },
     });
     return { paycheck, entry };

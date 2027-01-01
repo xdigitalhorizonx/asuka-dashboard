@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/test-payroll.mts
  */
 import assert from "node:assert/strict";
-import { computePaycheck, laterPaycheck, paycheckLines, priorFor, PayrollError, type Paycheck } from "../src/lib/accounting/payroll";
+import { computePaycheck, laterPaycheck, paycheckLines, priorFor, PayrollError, wasOfficer, type Paycheck } from "../src/lib/accounting/payroll";
 
 const S = { nvUiRate: 2_950 };
 const pay = (gross: number, fed: number, ytd = 0, qtr = ytd, date = "2026-03-15", s = S) =>
@@ -79,5 +79,18 @@ assert.deepEqual(priorFor(hist, "Ann Lee", "2026-04-01"), { ytdGross: 600_000, q
 assert.equal(laterPaycheck(hist, "Ann Lee", "2026-02-01")?.payDate, "2026-02-15");
 assert.equal(laterPaycheck(hist, "Ann Lee", "2026-02-15"), undefined);
 assert.equal(laterPaycheck(hist, "Bo Ray", "2026-01-01")?.payDate, "2026-02-20");
+
+// J: an officer's gross goes to 5110 instead of 5100; every other line is identical
+c = pay(500_000, 40_000);
+const [staff, boss] = [paycheckLines(500_000, c), paycheckLines(500_000, c, true)];
+assert.deepEqual([staff[0].account, staff[0].debit], ["5100", 500_000]);
+assert.deepEqual([boss[0].account, boss[0].debit], ["5110", 500_000]);
+assert.deepEqual(boss.slice(1), staff.slice(1));
+assert.equal(boss.some((l) => l.account === "5100"), false);
+assert.equal(wasOfficer(hist, "Ann Lee"), false);
+const mixed = [{ ...mk("Ann Lee", "2026-03-15", 300_000), officer: true }, ...hist];
+assert.equal(wasOfficer(mixed, "ann lee"), true); // the newest one decides, whatever the order
+assert.equal(wasOfficer(mixed, "Bo Ray"), false);
+assert.equal(wasOfficer(mixed, ""), false);
 
 console.log("payroll math: all checks pass");
